@@ -20,7 +20,7 @@ use crate::host::host;
 /// A stream's graphics state, owned (the title's stream lives only for the
 /// creation call). Subobjects the stream leaves out keep D3D12's defaults.
 pub(crate) struct GraphicsState {
-    blend: D3D12_BLEND_DESC,
+    pub(crate) blend: D3D12_BLEND_DESC,
     sample_mask: u32,
     rasterizer: D3D12_RASTERIZER_DESC,
     title_bias: i32,
@@ -530,12 +530,22 @@ impl Plan {
                     half_dwords,
                     slot_bits: {
                         let mut bits = Vec::new();
-                        for v in host.slot_views.iter().filter(|v| v.0 == slot && v.1 != xbox_shader::emit::EVERY_ENTRY) {
-                            let at = v.1 as usize / 64;
+                        let slots = host
+                            .slot_views
+                            .iter()
+                            .filter(|v| v.0 == slot && v.1 != xbox_shader::emit::EVERY_ENTRY)
+                            .map(|v| v.1);
+                        let paint = (host.stage == xbox_shader::HwStage::Cs
+                            && crate::probes::rt_paint_bounded_enabled())
+                        .then(|| crate::probes::ended_entries(&table_used, slot))
+                        .into_iter()
+                        .flatten();
+                        for k in slots.chain(paint) {
+                            let at = k as usize / 64;
                             if bits.len() <= at {
                                 bits.resize(at + 1, 0u64);
                             }
-                            bits[at] |= 1 << (v.1 % 64);
+                            bits[at] |= 1 << (k % 64);
                         }
                         bits
                     },

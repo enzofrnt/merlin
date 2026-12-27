@@ -48,13 +48,25 @@ fn filtering_mode() -> FilteringMode {
     })
 }
 
+fn extra_sharp_bias() -> f32 {
+    static EXTRA: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *EXTRA.get_or_init(|| {
+        std::env::var("XBOX_TEXTURE_BIAS")
+            .ok()
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(-2.0, 0.0))
+            .unwrap_or(-0.5)
+    })
+}
+
 fn adjusted_bias(first: f32, second: f32, mode: FilteringMode) -> f32 {
     if mode != FilteringMode::Aniso16Sharp {
         return first;
     }
     let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
     let sec = clean(second).clamp(-2.0, 31.0 / 16.0);
-    let extra = if sec < 0.0 { sec } else { 0.0 };
+    let extra = if sec < 0.0 { sec } else { extra_sharp_bias() };
     (clean(first) + extra).clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX)
 }
 
@@ -155,9 +167,9 @@ mod tests {
         // Comparison samplers never get overridden.
         let cmp = Fields { compare: 4, ..base };
         assert_eq!(cmp.host_with_mode(FilteringMode::Aniso16).MaxAnisotropy, 4);
-        // 16x-sharp deepens negative secondary mip bias only.
+        // 16x-sharp applies negative secondary mip bias or the default sharp upscaler bias (-0.5).
         assert_eq!(adjusted_bias(0.0, -0.5, FilteringMode::Default), 0.0);
         assert_eq!(adjusted_bias(0.0, -0.5, FilteringMode::Aniso16Sharp), -0.5);
-        assert_eq!(adjusted_bias(0.0, 0.5, FilteringMode::Aniso16Sharp), 0.0);
+        assert_eq!(adjusted_bias(0.0, 0.5, FilteringMode::Aniso16Sharp), -0.5);
     }
 }

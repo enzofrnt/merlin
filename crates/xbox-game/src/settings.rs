@@ -60,6 +60,12 @@ pub enum Target {
     /// Display language for the layer's menu, overlay and advisor
     /// (`xbox_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
+    /// Sun shadow penumbra sharpness multiplier (`xbox_hle::sunreach`): 1.0 (100%) to 20.0 (2000%).
+    SunShadowSharpness,
+    /// Live Depth of Field toggle (`xbox_gpu::dof`): 0 off, 1 on.
+    Dof,
+    /// Free-roam rain fix toggle (`apps/emu-xbox` `rain.rs`): 0 off, 1 on.
+    RainFix,
     /// A size, two u32 fields of the title's settings block: the width at
     /// `width_at`, the height at `height_at`. Its choices' values are
     /// [`size`]'s.
@@ -86,6 +92,9 @@ impl Target {
             Target::NvapiCvv => Some("off"),
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
+            Target::SunShadowSharpness => Some("100%"),
+            Target::Dof => Some("on"),
+            Target::RainFix => Some("on"),
         }
     }
 
@@ -106,7 +115,10 @@ impl Target {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
-            | Target::Language => false,
+            | Target::Language
+            | Target::SunShadowSharpness
+            | Target::Dof
+            | Target::RainFix => false,
         }
     }
 }
@@ -418,6 +430,44 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: Some("XBOX_EXPOSURE"),
+    },
+    Setting {
+        key: "sun_shadow_sharpness",
+        page: Page::Picture,
+        label: "Sun shadow sharpness",
+        about: "Tightens sun shadow penumbras live (100% stock to 2000% razor sharp). Works immediately without restarting.",
+        target: Target::SunShadowSharpness,
+        choices: &[
+            c("100%", 1.0),
+            c("150%", 1.5),
+            c("200%", 2.0),
+            c("300%", 3.0),
+            c("500%", 5.0),
+            c("1000%", 10.0),
+            c("2000%", 20.0),
+        ],
+        when: When::Now,
+        env: Some("XBOX_SUN_SHADOW_SHARPNESS"),
+    },
+    Setting {
+        key: "dof",
+        page: Page::Picture,
+        label: "Depth of field",
+        about: "Live Depth of Field toggle (substitutes unblurred composite cleanly when off). Works immediately without restarting.",
+        target: Target::Dof,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Now,
+        env: Some("XBOX_DOF"),
+    },
+    Setting {
+        key: "rain_fix",
+        page: Page::Picture,
+        label: "Free-roam rain fix",
+        about: "Restores missing free-roam rain and storm precipitation. Works immediately without restarting.",
+        target: Target::RainFix,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Now,
+        env: Some("XBOX_RAIN_FIX"),
     },
     Setting {
         key: "frame_generation",

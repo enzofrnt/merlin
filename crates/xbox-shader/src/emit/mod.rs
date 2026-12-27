@@ -106,6 +106,7 @@ pub use by_hash::{code_key, rules_for};
 pub mod sites;
 mod container;
 mod counted;
+mod f16native;
 #[cfg(any(feature = "host", all(test, windows)))]
 pub mod host;
 mod lower;
@@ -115,6 +116,7 @@ mod rect;
 mod sampler;
 mod shader;
 mod threading;
+pub(crate) mod tile_balance;
 pub mod validator;
 mod wave;
 
@@ -673,7 +675,7 @@ fn translated_program(c: &Container) -> Result<NativeProgram, ShaderError> {
     let dxil = c
         .part(FourCC::DXIL)
         .ok_or(ShaderError::Malformed("no DXIL part"))?;
-    crate::native_programs(dxil.data)?
+    let mut native = crate::native_programs(dxil.data)?
         .into_iter()
         .find(|p| {
             matches!(
@@ -684,7 +686,9 @@ fn translated_program(c: &Container) -> Result<NativeProgram, ShaderError> {
         .ok_or(ShaderError::Unsupported {
             offset: 0,
             what: "a container without a vertex, pixel, compute or mesh program",
-        })
+        })?;
+    tile_balance::apply(c.raw, &mut native);
+    Ok(native)
 }
 
 /// Whether [`translate`] of `container` can differ between builds with and without the

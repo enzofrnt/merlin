@@ -7999,35 +7999,44 @@ impl<'a> Lower<'a> {
         let infinity = k(self, 0x7F80_0000);
         let is_inf = self.s.m.cmp(c, pred::EQ, a, infinity);
         let normal = self.s.m.select(c, is_inf, inf, normal);
-        // Denormal halves: the mantissa shifted into units of 2^-24.
-        let k23 = k(self, 23);
-        let e = self.s.m.bin(c, Bin::LShr, a, k23);
-        let k126 = k(self, 126);
-        let s = self.s.m.bin(c, Bin::Sub, k126, e);
-        let far = self.s.m.cmp(c, pred::IUGT, s, k31);
-        let s = self.s.m.select(c, far, k31, s);
-        let (frac, hidden, zero) = (k(self, 0x7F_FFFF), k(self, 0x80_0000), k(self, 0));
-        let mant = self.s.m.bin(c, Bin::And, a, frac);
-        let mant = self.s.m.bin(c, Bin::Or, mant, hidden);
-        let f32_denormal = self.s.m.cmp(c, pred::EQ, e, zero);
-        let mant = self.s.m.select(c, f32_denormal, zero, mant);
-        let q = self.s.m.bin(c, Bin::LShr, mant, s);
-        let den = if rtz {
-            q
+        // Denormal halves: scaled by 2^24 and rounded natively when `XBOX_F16_NATIVE` is on,
+        // or the mantissa shifted into units of 2^-24 otherwise.
+        let den = if super::f16native::live() {
+            let scale = k(self, 0x0C00_0000);
+            let scaled = self.s.m.bin(c, Bin::Add, a, scale);
+            let scaled = self.as_float(scaled);
+            let rounded = self.unary(if rtz { 29 } else { 26 }, scaled);
+            self.s.m.cast(c, Cast::FpToUi, rounded, self.s.t.i32)
         } else {
-            let one = k(self, 1);
-            let s1 = self.s.m.bin(c, Bin::Sub, s, one);
-            let half = self.s.m.bin(c, Bin::LShr, mant, s1);
-            let half = self.s.m.bin(c, Bin::And, half, one);
-            let below = self.s.m.bin(c, Bin::Shl, one, s1);
-            let below = self.s.m.bin(c, Bin::Sub, below, one);
-            let rest = self.s.m.bin(c, Bin::And, mant, below);
-            let rest = self.s.m.cmp(c, pred::NE, rest, zero);
-            let rest = self.s.m.cast(c, Cast::ZExt, rest, self.s.t.i32);
-            let lsb = self.s.m.bin(c, Bin::And, q, one);
-            let tie = self.s.m.bin(c, Bin::Or, rest, lsb);
-            let up = self.s.m.bin(c, Bin::And, half, tie);
-            self.s.m.bin(c, Bin::Add, q, up)
+            let k23 = k(self, 23);
+            let e = self.s.m.bin(c, Bin::LShr, a, k23);
+            let k126 = k(self, 126);
+            let s = self.s.m.bin(c, Bin::Sub, k126, e);
+            let far = self.s.m.cmp(c, pred::IUGT, s, k31);
+            let s = self.s.m.select(c, far, k31, s);
+            let (frac, hidden, zero) = (k(self, 0x7F_FFFF), k(self, 0x80_0000), k(self, 0));
+            let mant = self.s.m.bin(c, Bin::And, a, frac);
+            let mant = self.s.m.bin(c, Bin::Or, mant, hidden);
+            let f32_denormal = self.s.m.cmp(c, pred::EQ, e, zero);
+            let mant = self.s.m.select(c, f32_denormal, zero, mant);
+            let q = self.s.m.bin(c, Bin::LShr, mant, s);
+            if rtz {
+                q
+            } else {
+                let one = k(self, 1);
+                let s1 = self.s.m.bin(c, Bin::Sub, s, one);
+                let half = self.s.m.bin(c, Bin::LShr, mant, s1);
+                let half = self.s.m.bin(c, Bin::And, half, one);
+                let below = self.s.m.bin(c, Bin::Shl, one, s1);
+                let below = self.s.m.bin(c, Bin::Sub, below, one);
+                let rest = self.s.m.bin(c, Bin::And, mant, below);
+                let rest = self.s.m.cmp(c, pred::NE, rest, zero);
+                let rest = self.s.m.cast(c, Cast::ZExt, rest, self.s.t.i32);
+                let lsb = self.s.m.bin(c, Bin::And, q, one);
+                let tie = self.s.m.bin(c, Bin::Or, rest, lsb);
+                let up = self.s.m.bin(c, Bin::And, half, tie);
+                self.s.m.bin(c, Bin::Add, q, up)
+            }
         };
         let min_normal = k(self, 0x3880_0000);
         let small = self.s.m.cmp(c, pred::IULT, a, min_normal);

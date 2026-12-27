@@ -37,6 +37,8 @@ pub mod mousehook;
 mod registry;
 pub mod rainrange;
 pub mod run_menu;
+pub mod sunreach;
+pub mod water_order;
 pub mod runtime;
 pub mod settings;
 pub mod vehicle;

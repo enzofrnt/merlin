@@ -344,6 +344,12 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "1" | "on" | "true" | "yes" => Some(1.0),
             _ => None,
         },
+        Target::Dof | Target::RainFix => match text.trim().to_ascii_lowercase().as_str() {
+            "0" | "off" | "false" | "no" => Some(0.0),
+            "1" | "on" | "true" | "yes" => Some(1.0),
+            _ => None,
+        },
+        Target::SunShadowSharpness => crate::sunreach::parse_sharpness(&text),
         Target::Language => {
             let trimmed = text.trim();
             if trimmed.eq_ignore_ascii_case("auto") || trimmed.eq_ignore_ascii_case("system") {
@@ -396,6 +402,8 @@ fn env_values(s: &Setting) -> String {
         Target::TextureDetail => format!("{}, or 0 to 2", names()),
         Target::FirstPerson => format!("{}, or 0 or 1", names()),
         Target::NvapiCvv => "on, off, 1, 0, true, false, yes, no".to_owned(),
+        Target::Dof | Target::RainFix => "on, off, 1, 0, true, false, yes, no".to_owned(),
+        Target::SunShadowSharpness => format!("{}, or 100 to 2000", names()),
         Target::Language => format!("auto, system, {}", names()),
     }
 }
@@ -423,6 +431,9 @@ fn ours(target: Target, value: Option<f64>) {
         Target::TextureDetail => xbox_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::NvapiCvv => xbox_gpu::nvapi::ask(value.is_some_and(|v| v >= 0.5)),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
+        Target::SunShadowSharpness => crate::sunreach::ask(value),
+        Target::Dof => xbox_gpu::dof::set_enabled(value.is_none_or(|v| v >= 0.5)),
+        Target::RainFix => set_rain_fix(value.map(|v| v >= 0.5)),
         Target::Language => {
             const LANG_TAGS: [&str; 11] =
                 ["en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR", "ru", "it"];
@@ -478,8 +489,40 @@ fn ours_status(target: Target) -> String {
         Target::FrameGenerator => xbox_gpu::dlssfg::status(),
         Target::TextureDetail => xbox_gpu::cardmem::texture_drop_status(),
         Target::NvapiCvv => xbox_gpu::nvapi::status(),
+        Target::SunShadowSharpness => crate::sunreach::status(),
+        Target::Dof | Target::RainFix => String::new(),
         Target::Language | Target::FirstPerson | Target::Field { .. } | Target::OutputSize { .. } => String::new(),
     }
+}
+
+static RAIN_FIX_OVERRIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static RAIN_HOOK_AVAILABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn set_rain_fix(value: Option<bool>) {
+    let encoded = match value {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    };
+    RAIN_FIX_OVERRIDE.store(encoded, std::sync::atomic::Ordering::Release);
+}
+
+/// Live override for `rain_fix` (`None` = use startup env default, `Some(bool)` = F10/settings choice).
+pub fn rain_fix() -> Option<bool> {
+    match RAIN_FIX_OVERRIDE.load(std::sync::atomic::Ordering::Acquire) {
+        1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
+/// Marks the free-roam rain fix hook as installed for this build.
+pub fn set_rain_hook_available() {
+    RAIN_HOOK_AVAILABLE.store(true, std::sync::atomic::Ordering::Release);
+}
+
+pub fn rain_hook_available() -> bool {
+    RAIN_HOOK_AVAILABLE.load(std::sync::atomic::Ordering::Acquire)
 }
 
 pub use extra::{env_chooses, set_by_menu, shader_heap_is};
@@ -1059,6 +1102,9 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
+            | Target::SunShadowSharpness
+            | Target::Dof
+            | Target::RainFix
             | Target::Language => None,
         }
     }
@@ -1116,6 +1162,9 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TextureDetail
             | Target::NvapiCvv
             | Target::FirstPerson
+            | Target::SunShadowSharpness
+            | Target::Dof
+            | Target::RainFix
             | Target::Language => {}
         }
     }
@@ -1737,7 +1786,10 @@ mod tests {
                 );
                 let named = !matches!(
                     def.target,
-                    Target::Field { .. } | Target::Sharpening | Target::Exposure
+                    Target::Field { .. }
+                        | Target::Sharpening
+                        | Target::Exposure
+                        | Target::SunShadowSharpness
                 );
                 if named {
                     assert!(

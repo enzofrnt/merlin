@@ -768,6 +768,8 @@ struct Pipeline {
     quad: OnceLock<Arc<make::Pending>>,
     /// One of the ray-tracing structure builder's ([`of_builder`]): never made nor run.
     builder: bool,
+    /// Runtime Depth of Field toggle action (`XBOX_DOF` / F10 live toggle).
+    dof_action: crate::dof::Action,
 }
 const _: () = assert!(offset_of!(Pipeline, packet) == 0x10);
 
@@ -795,6 +797,29 @@ pub(crate) fn bound(this: This) {
     }
 }
 
+static DOF_SKIP_COMPOSITE: OnceLock<Arc<make::Pending>> = OnceLock::new();
+
+fn dof_skip_composite_ready() -> bool {
+    DOF_SKIP_COMPOSITE
+        .get()
+        .is_some_and(|pending| make::ready(pending).is_some())
+}
+
+fn dof_should_skip(
+    action: crate::dof::Action,
+    dof_enabled: bool,
+    skip_composite_ready: bool,
+) -> bool {
+    if dof_enabled {
+        return false;
+    }
+    match action {
+        crate::dof::Action::Skip => true,
+        crate::dof::Action::SkipWhenComputeCompositeReady => skip_composite_ready,
+        crate::dof::Action::Keep | crate::dof::Action::SubstituteSkipComposite => false,
+    }
+}
+
 /// The host pipeline of a title pipeline; `None` if one of its shaders does
 /// not translate, the host refuses it, or it is still being made (its first
 /// use starts that, see [`make`]).
@@ -802,7 +827,13 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
     if this.is_null() {
         return None;
     }
-    make::ready(&pipeline(this).host)
+    let p = pipeline(this);
+    if !crate::dof::enabled() && p.dof_action == crate::dof::Action::SubstituteSkipComposite {
+        if let Some(skip) = DOF_SKIP_COMPOSITE.get().and_then(|pending| make::ready(pending)) {
+            return Some(skip);
+        }
+    }
+    make::ready(&p.host)
 }
 
 /// The quad mask variant of a title pipeline's host pipeline: its pixel
@@ -883,7 +914,12 @@ fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
 }
 
 pub(crate) fn is_skipped(this: This) -> bool {
-    !this.is_null() && skipped_shader(&pipeline(this).shaders).is_some()
+    if this.is_null() {
+        return false;
+    }
+    let p = pipeline(this);
+    skipped_shader(&p.shaders).is_some()
+        || dof_should_skip(p.dof_action, crate::dof::enabled(), dof_skip_composite_ready())
 }
 
 /// Counts a draw or dispatch of `this` intentionally skipped or dropped
@@ -967,6 +1003,11 @@ fn hand_out(
     out: *mut This,
 ) -> HRESULT {
     tracing::trace!(?shaders, "pipeline: created");
+    let rt0_blend = graphics
+        .as_ref()
+        .is_some_and(|g| g.blend.RenderTarget[0].BlendEnable.as_bool());
+    let dof_action =
+        crate::dof::action_for_hashes(shaders.iter().map(|s| s.hash.as_str()), rt0_blend);
     let host = make::Pending::new(shaders.clone(), graphics);
     let builder = of_builder(&shaders);
     // The structure builder's are never made; every other is queued for
@@ -980,6 +1021,9 @@ fn hand_out(
         created::note(host.key(), &record, &shaders);
         make::created(host)
     };
+    if shaders.len() == 1 && shaders[0].hash == crate::dof::SKIP_COMPOSITE_HASH {
+        let _ = DOF_SKIP_COMPOSITE.set(Arc::clone(&host));
+    }
     let quad = OnceLock::new();
     let pipeline = Box::new(Pipeline {
         object: Object::new(&FUNCTIONS),
@@ -987,6 +1031,7 @@ fn hand_out(
         host,
         quad,
         builder,
+        dof_action,
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),
     });

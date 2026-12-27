@@ -11,6 +11,7 @@ mod census;
 mod char_graph;
 mod copyback;
 mod cpu_guard;
+mod hair;
 mod heap_events;
 mod hooks;
 mod inspect;
@@ -21,14 +22,19 @@ mod mods;
 #[cfg(windows)]
 mod nvprofile;
 mod phase_room;
+mod phone_exposure;
 mod pieces;
 mod poolfix;
 mod queue_put;
+mod rain;
 mod run;
 mod shader;
 mod subrender;
+mod sunshadow;
 mod translate;
+mod tree_quality;
 mod ultrawide;
+mod weather;
 mod worker_poll;
 mod ziplogs;
 

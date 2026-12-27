@@ -429,6 +429,21 @@ pub fn run(
     crate::hooks::first_person(&hash, image.base());
     crate::hooks::fence_wait(&hash, image.base());
     crate::hooks::rain_height_range(&hash, image.base());
+    // Visual quality & world-simulation fixes (hair tile shadows, sun shadow sharpness,
+    // phone exposure stability, dynamic weather/rain, tree LOD extension, water disturber ordering).
+    let img_size = image.info().size_of_image as usize;
+    crate::hair::install(image.base(), img_size);
+    crate::sunshadow::install(image.base(), img_size);
+    crate::phone_exposure::install(&hash, image.base());
+    match unsafe { crate::tree_quality::install(&hash, &image) } {
+        Ok(true) => tracing::info!("title patch: tree quality LOD extension active"),
+        Ok(false) => {}
+        Err(e) => tracing::warn!("title patch: tree quality LOD extension skipped: {e:#}"),
+    }
+    crate::weather::install(&hash, image.base());
+    crate::rain::install(&hash, image.base(), img_size, crate::weather::installed());
+    // SAFETY: mapped title image; no title thread runs yet.
+    unsafe { xbox_hle::water_order::install(&hash, image.base(), img_size) };
     // The mouse on the world map (build 1.0.2.1 only), before the title runs.
     // SAFETY: the mapped title image; no title thread runs yet.
     unsafe { xbox_hle::mapmouse::install(image.base()) };

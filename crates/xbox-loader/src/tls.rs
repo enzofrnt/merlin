@@ -193,3 +193,24 @@ pub(crate) fn near_block(base: usize, size: usize, len: usize) -> Result<*mut u8
     }
     bail!("no free page near the image")
 }
+
+/// Returns the current thread's static TLS block pointer for the loaded title
+/// image, if its TLS index has been allocated and initialized on this thread.
+pub fn title_tls_block() -> Option<usize> {
+    let index = title_tls_index()?;
+    let array: usize;
+    // SAFETY: reads the thread's TLS array pointer from TEB+0x58.
+    unsafe {
+        std::arch::asm!(
+            "mov {}, gs:[0x58]",
+            out(reg) array,
+            options(nostack, readonly, preserves_flags)
+        );
+    }
+    if array == 0 {
+        return None;
+    }
+    // SAFETY: `index` is the OS-assigned static TLS index for the title image.
+    let block = unsafe { ((array + index as usize * 8) as *const usize).read() };
+    (block != 0).then_some(block)
+}
