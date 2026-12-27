@@ -849,6 +849,10 @@ struct Lower<'a> {
     folded: HashMap<usize, (usize, usize)>,
     /// Loop headers whose back-edge limit check was folded into `folded`.
     folded_headers: HashSet<usize>,
+    /// Capture buffer for re-lowering a single scalar load (e.g. composite HDR flag).
+    capture: Option<Vec<V>>,
+    /// Per-program HDR composite / blit join sites (`super::hdr_join`).
+    hdr_sites: super::hdr_join::Sites,
     /// The block a loop stopped by [`LOOP_LIMIT`] leaves the program from.
     abort: Option<usize>,
     /// What is overridden for this one program ([`super::by_hash`]).
@@ -5713,6 +5717,8 @@ impl<'a> Lower<'a> {
             latch_next: HashMap::new(),
             folded: HashMap::new(),
             folded_headers: HashSet::new(),
+            capture: None,
+            hdr_sites: super::hdr_join::sites(p, super::by_hash::current_hash()),
             abort: None,
             rules: super::by_hash::current(),
             meets: Vec::new(),
@@ -9205,6 +9211,10 @@ impl<'a> Lower<'a> {
 
     /// [`Self::write`] of a dword already placed (SDWA applied).
     fn write_placed(&mut self, inst: &Inst, reg: Reg, x: V, guard: Option<V>) {
+        if let Some(values) = &mut self.capture {
+            values.push(x);
+            return;
+        }
         let Some(new) = inst.write(reg) else { return };
         // (the register's old value is the register's, not what the scalars made)
         let free = std::mem::replace(&mut self.free_on, false);
@@ -10908,7 +10918,11 @@ impl<'a> Lower<'a> {
             Fields::Flat { .. } => Err("flat memory"),
         };
         match r {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.hdr_blit(b, i);
+                self.hdr_vignette(b, i);
+                Ok(())
+            }
             Err(why) if effect => Err(unsupported(offset, why)),
             Err(why) => {
                 for &(_, v) in &inst.writes {
@@ -14321,7 +14335,12 @@ impl<'a> Lower<'a> {
             }
             "v_add_f32" | "v_sub_f32" | "v_subrev_f32" | "v_mul_f32" | "v_mul_legacy_f32"
             | "v_max_f32" | "v_min_f32" => {
-                let (a, bb) = (f(self, 0)?, f(self, 1)?);
+                let (a, mut bb) = (f(self, 0)?, f(self, 1)?);
+                if self.hdr_sites.finite_adds.is_some_and(|adds| adds.contains(&self.cur_site)) {
+                    let finite = self.s.op(c, "isSpecialFloat.f32", Attr::ReadNone, self.s.t.i1, 10, &[bb]);
+                    let zero = self.s.m.f32(0);
+                    bb = self.s.m.select(c, finite, bb, zero);
+                }
                 let r = match name {
                     "v_add_f32" => self.s.m.bin(c, Bin::Add, a, bb),
                     "v_sub_f32" => self.s.m.bin(c, Bin::Sub, a, bb),
@@ -17144,6 +17163,7 @@ impl<'a> Lower<'a> {
         // The results to take the channels from: one, or one per sampler a branch chooses
         // between, with the number of the chosen one (`chosen_samplers`).
         let mut chosen = None;
+        let mut join_sampler = None;
         let rs = if sample {
             let ss = self
                 .descriptors
@@ -17165,6 +17185,9 @@ impl<'a> Lower<'a> {
                 None => vec![self.handle(site, ss, true, sprops)?],
             };
             let sh = shs[0];
+            if chosen.is_none() {
+                join_sampler = Some(sh);
+            }
             // Texel offsets (`_o`) come first: x in bits 0-5, y in 8-13,
             // signed (programmable offsets: gathers only).
             let offset_word = name.ends_with("_o");
@@ -17642,10 +17665,265 @@ impl<'a> Lower<'a> {
                 })
                 .collect();
         }
+        if self.hdr_sites.bloom == Some(site) && !*d16 && !int_load {
+            for x in xs.iter_mut().take(3) {
+                *x = self.finite_bloom(*x);
+            }
+        }
+        if let Some(at) = self.hdr_sites.lut.filter(|at| at.sample == site) {
+            xs = self.hdr_join(&at, h, join_sampler, &xs)?;
+        }
         for (k, x) in xs.into_iter().enumerate() {
             self.write(inst, Reg::V(reg + k as u8), x, guard);
         }
         Ok(())
+    }
+
+    /// The composite's HDR flag as its own instruction (block, place) loads it, made where the
+    /// join needs it: a dword, not 0 where the title outputs HDR.
+    fn hdr_flag(&mut self, (fb, fi): (usize, usize)) -> Result<V, Why> {
+        let x = self.x;
+        let flag_inst = &x.p.blocks[fb].insts[fi];
+        let before = self.capture.replace(Vec::new());
+        let loaded = self.smem(flag_inst, (fb, fi));
+        let taken = std::mem::replace(&mut self.capture, before).unwrap_or_default();
+        loaded?;
+        match taken[..] {
+            [flag] => Ok(flag),
+            _ => Err("the HDR join: the composite's HDR flag is not one dword"),
+        }
+    }
+
+    fn hdr_vignette(&mut self, b: usize, i: usize) {
+        let Some(reg) = self
+            .hdr_sites
+            .masks
+            .iter()
+            .flatten()
+            .find_map(|&(sb, si, reg)| ((sb, si) == (b, i)).then_some(reg))
+        else {
+            return;
+        };
+        let Some(new) = self.x.p.blocks[b].insts[i].write(Reg::V(reg)) else {
+            return;
+        };
+        let Ok(strength) = self.float_of(new) else {
+            return;
+        };
+        let guest_hdr = self.hdr_sites.hdr_flag.and_then(|flag| self.hdr_flag(flag).ok());
+        let c = self.cur;
+        let h = self.s.layer_constants_handle();
+        let row = self.s.m.i32(3);
+        let ret = self.s.t.cbuf_ret;
+        let r = self.s.op(c, "cbufferLoadLegacy.i32", Attr::ReadOnly, ret, 59, &[h, row]);
+        let setting = self.s.m.extract(c, r, 2);
+        let setting = self.as_float(setting);
+        let f32t = self.s.t.f32;
+        let setting = self.s.op(c, "unary.f32", Attr::ReadNone, f32t, 7, &[setting]);
+        let flags = self.s.m.extract(c, r, 3);
+        let flags = self.as_float(flags);
+        let half = self.s.m.f32(0.5f32.to_bits());
+        let on = self.s.m.cmp(c, pred::OGT, flags, half);
+        let zero = self.s.m.i32(0);
+        let on = if let Some(flag) = guest_hdr {
+            let hdr = self.s.m.cmp(c, pred::NE, flag, zero);
+            self.s.m.bin(c, Bin::And, on, hdr)
+        } else {
+            self.s.m.bool(false)
+        };
+        let row = self.s.m.i32(6);
+        let r = self.s.op(c, "cbufferLoadLegacy.i32", Attr::ReadOnly, ret, 59, &[h, row]);
+        let override_field = self.s.m.extract(c, r, 1);
+        let override_field = self.as_float(override_field);
+        let force = self.s.m.cmp(c, pred::OGT, override_field, half);
+        let on = self.s.m.bin(c, Bin::Or, force, on);
+        let scaled = self.s.m.bin(c, Bin::Mul, strength, setting);
+        let passed = self.s.m.select(c, on, scaled, strength);
+        let dword = self.as_int(passed);
+        self.vals.insert(new, Val::I32(dword));
+        self.floats.insert(new, passed);
+    }
+
+    fn hdr_blit(&mut self, b: usize, i: usize) {
+        let Some(site) = self.hdr_sites.blit.filter(|site| site.shoulder == (b, i)) else {
+            return;
+        };
+        let (reg, mode) = (site.reg, site.mode);
+        let hash = super::by_hash::current_hash();
+        let x = self.x;
+        let Some(new) = x.p.blocks[b].insts[i].write(Reg::V(reg)) else {
+            return;
+        };
+        let (Ok(factor), Ok(mode)) = (self.i32_of(new), self.i32_of(mode)) else {
+            eprintln!("HDR-JOIN {hash:016x}: not joined: the shoulder's factor or the transfer mode has no value");
+            return;
+        };
+        let c = self.cur;
+        let h = self.s.layer_constants_handle();
+        let half = self.s.m.f32(0.5f32.to_bits());
+        let above = |me: &mut Self, row: u32, column: u32| {
+            let r = me.s.m.i32(row);
+            let ret = me.s.t.cbuf_ret;
+            let v = me.s.op(c, "cbufferLoadLegacy.i32", Attr::ReadOnly, ret, 59, &[h, r]);
+            let v = me.s.m.extract(c, v, column);
+            let v = me.as_float(v);
+            me.s.m.cmp(c, pred::OGT, v, half)
+        };
+        let mapper = above(self, 0, 0);
+        let flags = above(self, 3, 3);
+        let one = self.s.m.i32(1);
+        let hdr = self.s.m.cmp(c, 34, mode, one);
+        let on = self.s.m.bin(c, Bin::And, mapper, flags);
+        let on = self.s.m.bin(c, Bin::And, on, hdr);
+        let unit = self.s.m.i32(1.0f32.to_bits());
+        let passed = self.s.m.select(c, on, unit, factor);
+        self.vals.insert(new, Val::I32(passed));
+        self.floats.remove(&new);
+        eprintln!(
+            "HDR-JOIN {hash:016x}: the shoulder passed over at {:#x}",
+            x.p.blocks[b].insts[i].machine.offset
+        );
+    }
+
+    /// [`super::hdr_join`]: emits the HDR tone mapping join after the LUT sample.
+    fn hdr_join(
+        &mut self,
+        at: &super::hdr_join::Site,
+        texture: V,
+        sampler: Option<V>,
+        lut: &[V],
+    ) -> Result<Vec<V>, Why> {
+        let joined = self.try_hdr_join(at, texture, sampler, lut);
+        Ok(super::join::or_lut(joined, lut, super::by_hash::current_hash()))
+    }
+
+    fn try_hdr_join(
+        &mut self,
+        at: &super::hdr_join::Site,
+        texture: V,
+        sampler: Option<V>,
+        lut: &[V],
+    ) -> Result<Vec<V>, String> {
+        let sampler = sampler.ok_or("the HDR join: the LUT is sampled with a sampler a branch chooses")?;
+        if lut.len() != 3 {
+            return Err("the grading LUT does not have three channels".into());
+        }
+        let floats = |me: &mut Self, vs: &[Value]| {
+            vs.iter().map(|&v| me.float_of(v)).collect::<Result<Vec<V>, Why>>()
+        };
+        let lut_f: Vec<V> = lut.iter().map(|&x| self.as_float(x)).collect();
+        let ungraded = floats(self, &at.ungraded)?;
+        let grade_log = floats(self, &at.grade_log)?;
+        let scale = floats(self, &[at.lut_scale, at.lut_offset])?;
+        let flag = self.hdr_flag(at.hdr_flag.ok_or("missing HDR flag")?)?;
+        let position = match self.s.inputs.iter().position(|e| e.kind == 3) {
+            Some(id) => {
+                let mut xy = Vec::new();
+                for col in 0..2 {
+                    xy.push(match self.load_any_input(id, col) {
+                        Val::I32(v) | Val::Bit(v) => {
+                            if self.s.m.type_of(v) == self.s.t.f32 { v } else { self.as_float(v) }
+                        }
+                        Val::Missing(why) => return Err(why.into()),
+                    });
+                }
+                xy
+            }
+            None => return Err("missing SV_Position".into()),
+        };
+        let constants = self.s.layer_constants_handle();
+        let args = super::join::Args {
+            inputs: vec![position, lut_f, ungraded, grade_log, scale, vec![flag]],
+            texture,
+            sampler,
+            constants,
+        };
+        let (exit, out) = super::join::emit(&mut self.s, self.cur, super::join::HDR, &args)?;
+        self.cur = exit;
+        Ok(out[..3].iter().map(|&x| self.as_int(x)).collect())
+    }
+
+    /// Preserve finite bloom values before any blend, including the SDR path.
+    fn finite_bloom(&mut self, dword: V) -> V {
+        let c = self.cur;
+        let x = self.as_float(dword);
+        let finite = self.s.op(c, "isSpecialFloat.f32", Attr::ReadNone, self.s.t.i1, 10, &[x]);
+        let zero = self.s.m.f32(0);
+        let hi = self.s.m.f32(65504.0f32.to_bits());
+        let nonnegative = self.s.op(c, "binary.f32", Attr::ReadNone, self.s.t.f32, 35, &[x, zero]);
+        let bounded = self.s.op(c, "binary.f32", Attr::ReadNone, self.s.t.f32, 36, &[nonnegative, hi]);
+        let result = self.s.m.select(c, finite, bounded, zero);
+        self.as_int(result)
+    }
+
+    /// Triangular output dither for PQ blits when the title's own dither is off.
+    fn pq_dither(&mut self) -> Option<(V, V, [V; 2])> {
+        let site = self.hdr_sites.blit?;
+        let native = self.i32_of(site.dither_flag?).ok()?;
+        let mode = self.i32_of(site.mode).ok()?;
+        let id = self.s.inputs.iter().position(|e| e.kind == 3 && e.cols >= 2)?;
+        let mut position = [self.s.m.i32(0); 2];
+        for (col, value) in position.iter_mut().enumerate() {
+            let (Val::I32(input) | Val::Bit(input)) = self.load_any_input(id, col as u8) else {
+                return None;
+            };
+            let input = if self.s.m.type_of(input) == self.s.t.f32 { input } else { self.as_float(input) };
+            *value = self.s.m.cast(self.cur, Cast::FpToUi, input, self.s.t.i32);
+        }
+        let c = self.cur;
+        let h = self.s.layer_constants_handle();
+        let row = self.s.m.i32(6);
+        let v = self.s.op(c, "cbufferLoadLegacy.i32", Attr::ReadOnly, self.s.t.cbuf_ret, 59, &[h, row]);
+        let strength = self.s.m.extract(c, v, 0);
+        let strength = self.as_float(strength);
+        let zero_f = self.s.m.f32(0);
+        let positive = self.s.m.cmp(c, pred::OGT, strength, zero_f);
+        let zero = self.s.m.i32(0);
+        let native_off = self.s.m.cmp(c, pred::EQ, native, zero);
+        let pq = self.s.m.i32(3);
+        let pq = self.s.m.cmp(c, pred::EQ, mode, pq);
+        let enabled = self.s.m.bin(c, Bin::And, positive, native_off);
+        let enabled = self.s.m.bin(c, Bin::And, enabled, pq);
+        let step = self.s.m.f32((1.0f32 / 1023.0).to_bits());
+        let step = self.s.m.bin(c, Bin::Mul, strength, step);
+        Some((enabled, step, position))
+    }
+
+    fn pq_dither_channel(&mut self, src: V, col: u8, (enabled, step, [x, y]): (V, V, [V; 2])) -> V {
+        let c = self.cur;
+        let int = |me: &mut Self, op, a, k| {
+            let k = me.s.m.i32(k);
+            me.s.m.bin(c, op, a, k)
+        };
+        let x = int(self, Bin::Mul, x, 1973);
+        let y = int(self, Bin::Mul, y, 9277);
+        let seed = self.s.m.bin(c, Bin::Add, x, y);
+        let hash = |me: &mut Self, channel: u8| {
+            let v = int(me, Bin::Add, seed, u32::from(channel) * 26699);
+            let v = int(me, Bin::Mul, v, 747796405);
+            let v = int(me, Bin::Add, v, 2891336453);
+            let shift = int(me, Bin::LShr, v, 28);
+            let shift = int(me, Bin::Add, shift, 4);
+            let shifted = me.s.m.bin(c, Bin::LShr, v, shift);
+            let v = me.s.m.bin(c, Bin::Xor, shifted, v);
+            let v = int(me, Bin::Mul, v, 277803737);
+            let shifted = int(me, Bin::LShr, v, 22);
+            let v = me.s.m.bin(c, Bin::Xor, shifted, v);
+            let f = me.s.m.cast(c, Cast::UiToFp, v, me.s.t.f32);
+            let inv = me.s.m.f32((1.0f32 / 4294967296.0).to_bits());
+            me.s.m.bin(c, Bin::Mul, f, inv)
+        };
+        let a = hash(self, col);
+        let b = hash(self, col + 3);
+        let sum = self.s.m.bin(c, Bin::Add, a, b);
+        let one = self.s.m.f32(1.0f32.to_bits());
+        let noise = self.s.m.bin(c, Bin::Sub, sum, one);
+        let noise = self.s.m.bin(c, Bin::Mul, noise, step);
+        let value = self.as_float(src);
+        let sum = self.s.m.bin(c, Bin::Add, value, noise);
+        let sum = self.s.op(c, "unary.f32", Attr::ReadNone, self.s.t.f32, 7, &[sum]);
+        let out = self.s.m.select(c, enabled, sum, value);
+        self.as_int(out)
     }
 
     /// Whether `inst` is an `image_load`/`image_load_mip` (non-d16) whose
@@ -18588,6 +18866,11 @@ impl<'a> Lower<'a> {
             (true, false) => ("storeVertexOutput", 171),
             (true, true) => ("storePrimitiveOutput", 172),
         };
+        let pq_dither = if e.target == Target::Color(0) {
+            self.pq_dither()
+        } else {
+            None
+        };
         for (id, col, value, half) in stores {
             let mut x = self.i32_of(value)?;
             if let Some(high) = half {
@@ -18603,10 +18886,16 @@ impl<'a> Lower<'a> {
                     .op(c, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x]);
                 x = self.as_int(f);
             }
+            let dithered = if let Some(dither) = pq_dither.filter(|_| col < 3 && half.is_none()) {
+                x = self.pq_dither_channel(x, col, dither);
+                true
+            } else {
+                false
+            };
             let el = &mut elements(self, primitive)[id];
             el.usage |= 1 << col;
             let (suffix, x) = match el.comp {
-                9 if half.is_some() => (".f32", self.as_float(x)),
+                9 if half.is_some() || dithered => (".f32", self.as_float(x)),
                 9 => {
                     let f = match self.floats.get(&value) {
                         Some(&f) => f,

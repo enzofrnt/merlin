@@ -484,6 +484,19 @@ fn run() -> Result<(i32, String), String> {
     if matches!(tex_filter, "16x" | "16x-sharp") {
         cmd.env("XBOX_TEXTURE_FILTERING", tex_filter);
     }
+    if matches!(opt(&opts, "hdr", "off"), "on" | "1" | "true") {
+        cmd.env("XBOX_HDR", "1");
+    }
+    for (key, var) in [
+        ("hdr_tonemap", "XBOX_HDR_TONEMAP"),
+        ("hdr_peak_nits", "XBOX_HDR_PEAK_NITS"),
+        ("hdr_paper_white", "XBOX_HDR_PAPER_WHITE"),
+    ] {
+        let v = opt(&opts, key, "default");
+        if v != "default" {
+            cmd.env(var, v);
+        }
+    }
     // Modern KB+M defaults (live auto-switch with gamepad + F10 Controls right-stick bindings).
     cmd.env("XBOX_MOUSE_CAMERA", "direct");
     cmd.env("XBOX_KEYBOARD_DRIVING", "1");

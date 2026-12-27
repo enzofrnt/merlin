@@ -107,8 +107,10 @@ pub mod sites;
 mod container;
 mod counted;
 mod f16native;
+pub mod hdr_join;
 #[cfg(any(feature = "host", all(test, windows)))]
 pub mod host;
+mod join;
 mod lower;
 mod made;
 mod own_bits;
@@ -137,7 +139,8 @@ pub use lower::{
 pub use shader::even_waits_enabled;
 pub use rect::rect_list_gs;
 pub use shader::{
-    BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, LIST_LEAD, MEMORY_FAULTS, MEMORY_PAGES,
+    BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, LAYER_CONSTANTS_BYTES,
+    LAYER_CONSTANTS_REGISTER, LAYER_CONSTANTS_SPACE, LIST_LEAD, MEMORY_FAULTS, MEMORY_PAGES,
     ROOT_CBV_SPACE, ROOTED_CBV, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE,
     SLOT_SHIFTS, SLOT_STRIDES, SLOT_STRIDES_COUNT, SLOT_TABLES, USER_DATA_SPACE, USER_GROUP_BASE,
     USER_MEMORY_BASE, USER_QUAD_MASK, USER_ZERO, USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER,

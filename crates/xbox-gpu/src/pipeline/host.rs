@@ -404,6 +404,8 @@ pub(crate) struct Stage {
     pub(crate) root_srvs: Vec<(u8, u32)>,
     /// Root UAVs: one-view tables.
     pub(crate) root_uavs: Vec<(u8, u32)>,
+    /// Root parameter of the layer's HDR tone mapping constants (`b13, space50`), if bound.
+    pub(crate) layer_constants: Option<u32>,
     /// The program walks structures by the sites table
     /// (`xbox_shader::emit::sites::listed`) and binds no host structure
     /// view: what `crate::rt::walks_bound` is told of at each bind.
@@ -684,6 +686,11 @@ impl HostPipeline {
         let mut dwords = 0u32;
         for &(s, _, quad) in &stages {
             dwords += s.form(quad, false)?.host.root_dwords();
+            if u64::from_str_radix(&s.hash, 16)
+                .is_ok_and(xbox_shader::emit::hdr_join::needs_layer_constants)
+            {
+                dwords += 2;
+            }
         }
         let plain = dwords > 64
             && stages
@@ -733,6 +740,7 @@ impl HostPipeline {
                 root_cbvs: Vec::new(),
                 root_srvs: Vec::new(),
                 root_uavs: Vec::new(),
+                layer_constants: None,
                 walks_listed: !t.root_srvs.iter().any(|&s| xbox_shader::emit::sites::is_rtas_slot(s))
                     && u64::from_str_radix(&shader.hash, 16).is_ok_and(xbox_shader::emit::sites::listed),
                 heap_structures: crate::shader_replace::heap_structures(&shader.hash),
@@ -821,6 +829,22 @@ impl HostPipeline {
                         ShaderVisibility: visibility,
                     });
                 }
+            }
+            if u64::from_str_radix(&shader.hash, 16)
+                .is_ok_and(xbox_shader::emit::hdr_join::needs_layer_constants)
+            {
+                stage.layer_constants = Some(params.len() as u32);
+                params.push(D3D12_ROOT_PARAMETER1 {
+                    ParameterType: D3D12_ROOT_PARAMETER_TYPE_CBV,
+                    Anonymous: D3D12_ROOT_PARAMETER1_0 {
+                        Descriptor: D3D12_ROOT_DESCRIPTOR1 {
+                            ShaderRegister: crate::tonemap::LAYER_CONSTANTS_REGISTER,
+                            RegisterSpace: crate::tonemap::LAYER_CONSTANTS_SPACE,
+                            Flags: D3D12_ROOT_DESCRIPTOR_FLAG_DATA_STATIC_WHILE_SET_AT_EXECUTE,
+                        },
+                    },
+                    ShaderVisibility: visibility,
+                });
             }
             for (n, s) in t.static_samplers.iter().enumerate() {
                 samplers.push(D3D12_STATIC_SAMPLER_DESC {

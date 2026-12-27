@@ -28,6 +28,7 @@ static MISSES: AtomicU64 = AtomicU64::new(0);
 
 /// Keeps translated shaders in `dir` from now on.
 pub fn use_shader_cache(dir: PathBuf) {
+    crate::hdr::init_composite_hooks();
     match Cache::open(dir) {
         Ok(cache) => {
             let _ = CACHE.set(cache);
@@ -53,6 +54,7 @@ pub(crate) fn learn_from_removal(_stopped: &[u64]) {}
 fn build() -> &'static [u8; 32] {
     static BUILD: OnceLock<[u8; 32]> = OnceLock::new();
     BUILD.get_or_init(|| {
+        crate::hdr::init_composite_hooks();
         let limit = xbox_shader::emit::loop_limit();
         if limit != xbox_shader::emit::DEFAULT_LOOP_LIMIT {
             tracing::info!(

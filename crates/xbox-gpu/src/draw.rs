@@ -3533,6 +3533,20 @@ impl State {
                 unsafe { self.sent.constants(list, compute, param, &values) };
                 self.scratch.values = values;
             }
+            if let Some(param) = stage.layer_constants {
+                let values = crate::tonemap::constants();
+                let bytes = std::mem::size_of_val(&values);
+                let Some((gpu, mapped)) = list.scratch(bytes as u64) else {
+                    once!("draw: dropped, no scratch space for the HDR layer CBV");
+                    return false;
+                };
+                // SAFETY: the list owns this aligned upload allocation until GPU completion.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(values.as_ptr().cast::<u8>(), mapped, bytes);
+                    self.sent.set(list, compute, param, Arg::Cbv, gpu);
+                }
+                crate::tonemap::DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             self.scratch.made = made;
             // The instance arrays of the top levels bound to the structure views (`crate::rt`).
             let mut arrays = [None; xbox_shader::emit::sites::RTAS_VIEWS as usize];

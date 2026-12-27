@@ -89,6 +89,7 @@ mod fillclose;
 mod formatviews;
 mod halves;
 pub mod hdr;
+pub mod tonemap;
 pub mod hud_layout;
 pub(crate) mod hudless;
 mod host;
