@@ -540,6 +540,8 @@ fn run() -> Result<(i32, String), String> {
     set_if_not_default(&mut cmd, "panel_corner", "XBOX_PANEL_CORNER", "default");
     set_if_not_default(&mut cmd, "panel_opacity", "XBOX_PANEL_OPACITY", "default");
     set_if_not_default(&mut cmd, "audio_gain", "XBOX_DSP_GAIN", "default");
+    set_if_not_default(&mut cmd, "shader_save", "XBOX_SHADER_SAVE", "default");
+    set_if_not_default(&mut cmd, "shader_save_only", "XBOX_SHADER_SAVE_ONLY", "default");
     // Recording threads (`XBOX_SUBRENDER_WORKERS`): default (8, the title's async
     // compute switched off for the track slots), or 5 to keep the title's own 5
     // threads with its async compute queue on (experimental), or 6..8.

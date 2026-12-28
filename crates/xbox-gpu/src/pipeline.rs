@@ -344,8 +344,11 @@ impl Shader {
                     without = true;
                 }
                 // `XBOX_SHADER_SAVE=<dir>`: each shader as the title gave it (`.cdxil`) and as
-                // translated (`.dxil`), by the hash crash reports name it with
-                if let Some(dir) = std::env::var_os("XBOX_SHADER_SAVE") {
+                // translated (`.dxil`), by the hash crash reports name it with (optionally
+                // restricted by `XBOX_SHADER_SAVE_ONLY=<hash1,hash2,...>`).
+                if let Some(dir) = std::env::var_os("XBOX_SHADER_SAVE")
+                    && shader_save_selected(&self.hash)
+                {
                     let dir = std::path::PathBuf::from(dir);
                     let _ = std::fs::create_dir_all(&dir);
                     let stem = format!("{}.{}", self.hash, self.stage);
@@ -1454,6 +1457,36 @@ pub(crate) fn live_quads_report() {
     );
 }
 
+fn parse_shader_save_filter(raw: Option<&str>) -> Option<Vec<String>> {
+    let text = raw?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let list: Vec<String> = text
+        .split(|c: char| c == ',' || c == ';' || c.is_ascii_whitespace())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+    (!list.is_empty()).then_some(list)
+}
+
+fn shader_save_matches(filter: Option<&[String]>, hash: &str) -> bool {
+    match filter {
+        None => true,
+        Some(list) => list.iter().any(|h| hash.eq_ignore_ascii_case(h)),
+    }
+}
+
+fn shader_save_selected(hash: &str) -> bool {
+    static FILTER: OnceLock<Option<Vec<String>>> = OnceLock::new();
+    let filter = FILTER.get_or_init(|| {
+        let raw = std::env::var("XBOX_SHADER_SAVE_ONLY").ok();
+        parse_shader_save_filter(raw.as_deref())
+    });
+    shader_save_matches(filter.as_deref(), hash)
+}
+
 #[cfg(test)]
 mod stream_tests {
     use super::{subobject_data_size, subobject_end};
@@ -1512,5 +1545,18 @@ mod stream_tests {
         // Explicit env overrides always win
         assert!(should_purge_dxil_for(Some("1"), true, true, 16 * GIB, 16 * GIB, 8 * GIB));
         assert!(!should_purge_dxil_for(Some("0"), false, false, 8 * GIB, 16 * GIB, 4 * GIB));
+    }
+
+    #[test]
+    fn shader_save_filter_matches_all_when_unset_and_only_listed_hashes() {
+        use super::{parse_shader_save_filter, shader_save_matches};
+        assert_eq!(parse_shader_save_filter(None), None);
+        assert_eq!(parse_shader_save_filter(Some("  , ; ")), None);
+        assert!(shader_save_matches(None, "48e74d16cbfa45e3"));
+        let parsed = parse_shader_save_filter(Some("48E74D16CBFA45E3, a53a7977fe762268;915ed81ea580a276"));
+        assert!(shader_save_matches(parsed.as_deref(), "48e74d16cbfa45e3"));
+        assert!(shader_save_matches(parsed.as_deref(), "A53A7977FE762268"));
+        assert!(shader_save_matches(parsed.as_deref(), "915ed81ea580a276"));
+        assert!(!shader_save_matches(parsed.as_deref(), "deadbeefdeadbeef"));
     }
 }
