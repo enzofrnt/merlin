@@ -13,6 +13,9 @@
 //      2x -> 1x, `+1280` 2x -> 1x, `+1344` 3x -> 1x), merges `TypedBuffer(tab_b + 0).Load(0).xy`
 //      into a single fetch, and scalarizes all uniform `t252` / CBV / `(2,0)..(4,0)` corner-grid
 //      setup into SGPRs via `WaveReadLaneFirst`.
+//   4. Sinks the 4K depth fetch + divide (`r0`, `tex_depth`) into `if (b96_cnt >= 1)`, deduplicates
+//      the identical `(ix, iy, frame_idx)` blue-noise fetch (`n0` == `dn`), and folds guaranteed-
+//      finite UV / CBV / saturate / dither multiplies into plain `*` for FMA emission.
 
 #include "view_heap_layout.hlsli"
 
@@ -157,7 +160,6 @@ float4 main(PSInput inp) : SV_Target0
         v44 = (r1280.x != 0u) ? -1 : 0;
     }
 
-    uint4 r0    = s_load4(cb_main, base_cb + 0u);
     uint4 r80   = s_load4(cb_main, base_cb + 80u);
     uint4 r656  = s_load4(cb_main, base_cb + 656u);
     uint4 r672  = s_load4(cb_main, base_cb + 672u);
@@ -174,23 +176,16 @@ float4 main(PSInput inp) : SV_Target0
     bool v104 = (r1040.x != 0u);
     bool v344 = (r80.x == 0u);
 
-    Texture2D<float4> tex_depth = ResourceDescriptorHeap[tex_slot(tab_b + 1024u)];
-    float v68 = tex_depth.SampleLevel(s0, float2(uv_x, uv_y), 0.0f).x;
-
-    float v100 = asfloat(r0.w) + 1.0f;
-    float v114 = 1.0f / (v100 - v68);
-    float v120 = lmul(asfloat(r0.z), v114);
-
     float v103 = saturate(uv_y - asfloat(r672.w));
-    float v109 = saturate(lmul(asfloat(r704.x), v103));
+    float v109 = saturate(asfloat(r704.x) * v103);
     float v112 = saturate(v109 - asfloat(r688.w));
-    float v160 = saturate(lmul(asfloat(r704.y), uv_y));
+    float v160 = saturate(asfloat(r704.y) * uv_y);
     float v163 = saturate(asfloat(r656.w) + v160);
 
     float v247 = saturate(uv_x - asfloat(r752.x));
-    float v255 = saturate(lmul(asfloat(r768.y), v247));
+    float v255 = saturate(asfloat(r768.y) * v247);
     float v260 = saturate(v255 - asfloat(r768.x));
-    float v271 = saturate(lmul(asfloat(r768.z), uv_x));
+    float v271 = saturate(asfloat(r768.z) * uv_x);
     float v274 = saturate(asfloat(r736.x) + v271);
 
     Texture2D<float4> tex_scene = ResourceDescriptorHeap[tex_slot(tab_b + 1216u)];
@@ -282,13 +277,13 @@ float4 main(PSInput inp) : SV_Target0
         uint4 r640 = s_load4(cb_main, base_cb + 640u);
         float dx = uv_x - asfloat(r592.x);
         float dy = uv_y - asfloat(r592.y);
-        float p0 = mad(asfloat(r624.w), dy, lmul(asfloat(r624.z), dx));
-        float p1 = mad(asfloat(r624.y), dy, lmul(asfloat(r624.x), dx));
-        float q0 = lmul(asfloat(r592.w), p0);
-        float q1 = lmul(asfloat(r592.z), p1);
+        float p0 = mad(asfloat(r624.w), dy, asfloat(r624.z) * dx);
+        float p1 = mad(asfloat(r624.y), dy, asfloat(r624.x) * dx);
+        float q0 = asfloat(r592.w) * p0;
+        float q1 = asfloat(r592.z) * p1;
         float d2 = mad(q1, q1, mad(q0, q0, -asfloat(r640.x)));
-        float curve = falloff_curve(lmul(asfloat(r640.w), d2));
-        vig_val = lmul(asfloat(r608.w), curve);
+        float curve = falloff_curve(asfloat(r640.w) * d2);
+        vig_val = asfloat(r608.w) * curve;
     }
 
     if (!v344)
@@ -446,6 +441,9 @@ float4 main(PSInput inp) : SV_Target0
     raw_open(tab_a + 192u, raw_a192, base_a192);
     uint frame_idx = WaveReadLaneFirst(raw_a192.Load(base_a192 + 1520u)) & 31u;
     Texture2DArray<float4> tex_noise = ResourceDescriptorHeap[tex_slot(tab_a + 672u)];
+    int ix = int(pos_x) & 63;
+    int iy = int(pos_y) & 63;
+    float dn = tex_noise.Load(int4(ix, iy, int(frame_idx), 0)).x;
 
     ByteAddressBuffer cb_1280;
     uint base_1280;
@@ -519,20 +517,17 @@ float4 main(PSInput inp) : SV_Target0
         uint4 r64   = s_load4(cb_main, base_cb + 64u);
         uint4 r1312 = s_load4(cb_main, base_cb + 1312u);
 
-        int ix = int(pos_x) & 63;
-        int iy = int(pos_y) & 63;
-
         ByteAddressBuffer cb_1312;
         uint base_1312;
         cbv_open(tab_b + 1312u, cb_1312, base_1312);
         uint4 c1312_64 = s_load4(cb_1312, base_1312 + 64u);
 
-        float n0 = tex_noise.Load(int4(ix, iy, int(frame_idx), 0)).x;
+        float n0 = dn;
         float n1 = tex_noise.Load(int4(iy, ix, int(frame_idx), 0)).x;
 
         float r64_y = asfloat(r64.y);
-        float jx = mad(lmul(asfloat(c1312_64.x), r64_y), mad(n0, 2.0f, -1.0f), uv_x);
-        float jy = mad(lmul(asfloat(c1312_64.y), r64_y), mad(n1, 2.0f, -1.0f), uv_y);
+        float jx = mad(asfloat(c1312_64.x) * r64_y, mad(n0, 2.0f, -1.0f), uv_x);
+        float jy = mad(asfloat(c1312_64.y) * r64_y, mad(n1, 2.0f, -1.0f), uv_y);
 
         Texture2D<float4> tex_1248 = ResourceDescriptorHeap[tex_slot(tab_b + 1248u)];
         float3 gr = tex_1248.Sample(s2, float2(jx, jy)).xyz;
@@ -580,6 +575,13 @@ float4 main(PSInput inp) : SV_Target0
         int b96_cnt = int(WaveReadLaneFirst(raw_b96.Load(base_b96)));
         if (b96_cnt >= 1)
         {
+            uint4 r0 = s_load4(cb_main, base_cb + 0u);
+            Texture2D<float4> tex_depth = ResourceDescriptorHeap[tex_slot(tab_b + 1024u)];
+            float v68 = tex_depth.SampleLevel(s0, float2(uv_x, uv_y), 0.0f).x;
+            float v100 = asfloat(r0.w) + 1.0f;
+            float v114 = 1.0f / (v100 - v68);
+            float v120 = lmul(asfloat(r0.z), v114);
+
             const float S33 = asfloat(0x3f783e10u);
             const float B33 = asfloat(0x3c783e10u);
             Texture3D<float4> lut_768 = ResourceDescriptorHeap[tex_slot(tab_b + 768u)];
@@ -654,12 +656,12 @@ float4 main(PSInput inp) : SV_Target0
 
         float dx = uv_x - asfloat(r528.x);
         float dy = uv_y - asfloat(r528.y);
-        float p0 = mad(asfloat(r560.w), dy, lmul(asfloat(r560.z), dx));
-        float p1 = mad(asfloat(r560.y), dy, lmul(asfloat(r560.x), dx));
-        float q0 = lmul(asfloat(r528.w), p0);
-        float q1 = lmul(asfloat(r528.z), p1);
+        float p0 = mad(asfloat(r560.w), dy, asfloat(r560.z) * dx);
+        float p1 = mad(asfloat(r560.y), dy, asfloat(r560.x) * dx);
+        float q0 = asfloat(r528.w) * p0;
+        float q1 = asfloat(r528.z) * p1;
         float d2 = mad(q1, q1, mad(q0, q0, -asfloat(r576.x)));
-        float u_1d = saturate(lmul(d2, asfloat(r576.w)));
+        float u_1d = saturate(d2 * asfloat(r576.w));
 
         Texture1D<float4> tex_160 = ResourceDescriptorHeap[tex_slot(tab_b + 160u)];
         float a_1d = tex_160.Sample(s1, u_1d).w;
@@ -762,8 +764,8 @@ float4 main(PSInput inp) : SV_Target0
         float dx_u = mad(asfloat(r1168.y) - asfloat(r1168.x), uv_x, asfloat(r1168.x));
         float dy_v = mad(asfloat(r1168.z) - asfloat(r1168.w), uv_y, asfloat(r1168.w));
         float s1152 = asfloat(r1152.z);
-        float u_o = mad(lmul(s1152, uv_x - 0.5f), 1.0f / dy_v, 0.5f - asfloat(r1152.x));
-        float v_o = mad(lmul(s1152, uv_y - 0.5f), 1.0f / dx_u, 0.5f - asfloat(r1152.y));
+        float u_o = mad(s1152 * (uv_x - 0.5f), 1.0f / dy_v, 0.5f - asfloat(r1152.x));
+        float v_o = mad(s1152 * (uv_y - 0.5f), 1.0f / dx_u, 0.5f - asfloat(r1152.y));
 
         Texture2D<float4> tex_1056 = ResourceDescriptorHeap[tex_slot(tab_b + 1056u)];
         float3 ov = tex_1056.Sample(s1, float2(u_o, v_o)).xyz;
@@ -777,9 +779,6 @@ float4 main(PSInput inp) : SV_Target0
     bool v2469 = (c1280_0.w == 0u);
     uint4 r384 = s_load4(cb_main, base_cb + 384u);
 
-    uint ux = uint(pos_x) & 63u;
-    uint uy = uint(pos_y) & 63u;
-    float dn = tex_noise.Load(int4(int(ux), int(uy), int(frame_idx), 0)).x;
     float v2470 = mad(dn, 2.0f, -1.0f);
 
     float out_a = mad(
@@ -791,7 +790,7 @@ float4 main(PSInput inp) : SV_Target0
     float dither = v2470;
     if (!v2469)
     {
-        dither = lmul(1.0f - sqrt(1.0f - abs(v2470)), sign_exact(v2470));
+        dither = (1.0f - sqrt(1.0f - abs(v2470))) * sign_exact(v2470);
     }
 
     float out_r = mad(asfloat(r384.x), dither, v2402);

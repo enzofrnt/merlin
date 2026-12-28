@@ -12,6 +12,9 @@
 //      SGPRs instead of 64x).
 //   4. Evaluates only the active branch of the piecewise `exp2` elliptical vignette falloff and
 //      scalarizes all uniform `t252` / CBV loads via `WaveReadLaneFirst`.
+//   5. Uses stride-33 padded LDS (bank-conflict-free across 32-lane half-waves) with plain
+//      non-atomic updates on each thread's disjoint 32-bin slice, integer-accumulated reduction,
+//      and hoisted X-axis vignette weights (8x instead of 64x).
 
 #include "view_heap_layout.hlsli"
 
@@ -23,7 +26,7 @@ cbuffer UserData : register(b0, space0)
 ByteAddressBuffer t_tables : register(t252, space1);
 SamplerState s0 : register(s0, space0);
 
-groupshared uint lds[2048];
+groupshared uint lds[2112];
 
 float lmul(float a, float b)
 {
@@ -86,17 +89,6 @@ float falloff_curve(float d)
     return asfloat(0x3f7f8034u) + tail;
 }
 
-void accum_bin(uint packed_word, float v329, float v332, float v674, inout float acc_w, inout float acc_v)
-{
-    float lo_f = float(packed_word & 0xffffu);
-    float hi_f = float(packed_word >> 16u);
-    float lo = 0.001953125f * lo_f;
-    float hi = 0.001953125f * hi_f;
-    acc_w = mad(0.001953125f, lo_f, acc_w);
-    float term = mad(lmul(lo, v329), v332, hi);
-    acc_v = mad(term, v674, acc_v);
-}
-
 [WaveSize(64)]
 [numthreads(64, 1, 1)]
 void main(uint3 group_id : SV_GroupID, uint gid : SV_GroupIndex)
@@ -106,7 +98,7 @@ void main(uint3 group_id : SV_GroupID, uint gid : SV_GroupIndex)
     uint base_x = (group_id.x << 6u) + tx;
     uint base_y = (group_id.y << 6u) + ty;
 
-    uint lds_base = (ty + (tx << 3u)) << 5u;
+    uint lds_base = (ty + (tx << 3u)) * 33u;
     [unroll]
     for (uint z = 0u; z < 32u; ++z)
     {
@@ -268,6 +260,34 @@ void main(uint3 group_id : SV_GroupID, uint gid : SV_GroupIndex)
     raw_open(tab_a + 128u, raw_exp, base_exp);
     float v599 = asfloat(WaveReadLaneFirst(raw_exp.Load(base_exp)));
 
+    // Hoist X-axis vignette weights out of the 8x8 loop (8x instead of 64x; pure ALU, safe past width):
+    float x_u[8];
+    float x_w_r[8];
+    float x_w_g[8];
+    float x_w_b[8];
+    [unroll]
+    for (uint xi = 0u; xi < 8u; ++xi)
+    {
+        uint px = base_x + (xi << 3u);
+        float v374 = 0.5f + float(px);
+        float v375 = v238 * v374;
+        float v377 = saturate(mad(v238, v374, v240));
+        float v385 = saturate(v253 * v377);
+        float v390 = saturate(v254 * v375);
+        float v392 = saturate(v385 - v256);
+        float v394 = saturate(v257 + v390);
+        float v474 = mad(v466, v392, v455);
+        float v475 = mad(v463, v394, v429);
+        float v478 = mad(v461, v394, v425);
+        float v479 = mad(v464, v392, v453);
+        float v480 = mad(v462, v394, v427);
+        float v481 = mad(v465, v392, v454);
+        x_u[xi]   = v375;
+        x_w_b[xi] = mad(v474 - v475, v375, v475);
+        x_w_r[xi] = mad(v479 - v478, v375, v478);
+        x_w_g[xi] = mad(v481 - v480, v375, v480);
+    }
+
     for (uint y_off = 0u; y_off < 64u; y_off += 8u)
     {
         uint py = base_y + y_off;
@@ -279,8 +299,8 @@ void main(uint3 group_id : SV_GroupID, uint gid : SV_GroupIndex)
         float v340 = v229 * v339;
         float v342 = saturate(mad(v229, v339, v231));
         float v343 = mad(v229, v339, v233);
-        float v348 = saturate(lmul(v234, v340));
-        float v353 = saturate(lmul(v236, v342));
+        float v348 = saturate(v234 * v340);
+        float v353 = saturate(v236 * v342);
         float v355 = saturate(v237 + v348);
         float v357 = saturate(v353 - v241);
 
@@ -296,34 +316,19 @@ void main(uint3 group_id : SV_GroupID, uint gid : SV_GroupIndex)
         float v483 = mad(v472 - v469, v340, v469);
         float v485 = mad(v471 - v470, v340, v470);
 
-        for (uint x_off = 0u; x_off < 64u; x_off += 8u)
+        for (uint xi = 0u; xi < 8u; ++xi)
         {
-            uint px = base_x + x_off;
+            uint px = base_x + (xi << 3u);
             if (px >= width)
             {
                 continue;
             }
-            float v374 = 0.5f + float(px);
-            float v375 = v238 * v374;
-            float v377 = saturate(mad(v238, v374, v240));
-
+            float v375 = x_u[xi];
             float3 sc = tex_scene.SampleLevel(s0, float2(v375, v340), 0.0f).xyz;
 
-            float v385 = saturate(lmul(v253, v377));
-            float v390 = saturate(lmul(v254, v375));
-            float v392 = saturate(v385 - v256);
-            float v394 = saturate(v257 + v390);
-
-            float v474 = mad(v466, v392, v455);
-            float v475 = mad(v463, v394, v429);
-            float v478 = mad(v461, v394, v425);
-            float v479 = mad(v464, v392, v453);
-            float v480 = mad(v462, v394, v427);
-            float v481 = mad(v465, v392, v454);
-
-            float v488 = mad(v474 - v475, v375, v475);
-            float v489 = mad(v479 - v478, v375, v478);
-            float v495 = mad(v481 - v480, v375, v480);
+            float v488 = x_w_b[xi];
+            float v489 = x_w_r[xi];
+            float v495 = x_w_g[xi];
 
             float v510 = lmul(lmul(v485, sc.z), v488);
             float v515 = lmul(lmul(v487, sc.x), v489);
@@ -378,16 +383,16 @@ void main(uint3 group_id : SV_GroupID, uint gid : SV_GroupIndex)
             uint bin1 = min(bin0 + 1u, 31u);
 
             uint w0_lo = uint(512.0f * v629) & 0xffffu;
-            uint w0_hi = uint(lmul(v625, v629));
+            uint w0_hi = uint(v625 * v629);
             uint w1_lo = uint(512.0f * v627) & 0xffffu;
-            uint w1_hi = uint(lmul(v625, v627));
+            uint w1_hi = uint(v625 * v627);
 
             uint pack0 = (w0_hi << 16u) | w0_lo;
             uint pack1 = (w1_hi << 16u) | w1_lo;
 
-            uint unused_prev;
-            InterlockedAdd(lds[lds_base + bin0], pack0, unused_prev);
-            InterlockedAdd(lds[lds_base + bin1], pack1, unused_prev);
+            // Each thread owns its disjoint 32-uint slice; plain adds avoid serialized LDS atomics.
+            lds[lds_base + bin0] += pack0;
+            lds[lds_base + bin1] += pack1;
         }
     }
 
@@ -396,47 +401,19 @@ void main(uint3 group_id : SV_GroupID, uint gid : SV_GroupIndex)
     uint lane_id = (ty << 3u) + tx;
     if (lane_id < 32u)
     {
-        float v674 = 1.0f / v332;
-        float acc_w = 0.0f;
-        float acc_v = 0.0f;
-
-        for (uint step = 0u; step < 8u; step += 2u)
+        uint sum_lo = 0u;
+        uint sum_hi = 0u;
+        for (uint s = 0u; s < 64u; ++s)
         {
-            uint idx = lane_id + (step << 5u);
-            uint w0  = lds[idx + 0u];
-            uint w1  = lds[idx + 256u];
-            uint w2  = lds[idx + 512u];
-            uint w3  = lds[idx + 768u];
-            uint w4  = lds[idx + 1024u];
-            uint w5  = lds[idx + 1280u];
-            uint w6  = lds[idx + 1536u];
-            uint w7  = lds[idx + 1792u];
-            uint w8  = lds[idx + 32u];
-            uint w9  = lds[idx + 288u];
-            uint w10 = lds[idx + 544u];
-            uint w11 = lds[idx + 800u];
-            uint w12 = lds[idx + 1056u];
-            uint w13 = lds[idx + 1312u];
-            uint w14 = lds[idx + 1568u];
-            uint w15 = lds[idx + 1824u];
-
-            accum_bin(w0,  v329, v332, v674, acc_w, acc_v);
-            accum_bin(w1,  v329, v332, v674, acc_w, acc_v);
-            accum_bin(w2,  v329, v332, v674, acc_w, acc_v);
-            accum_bin(w3,  v329, v332, v674, acc_w, acc_v);
-            accum_bin(w4,  v329, v332, v674, acc_w, acc_v);
-            accum_bin(w5,  v329, v332, v674, acc_w, acc_v);
-            accum_bin(w6,  v329, v332, v674, acc_w, acc_v);
-            accum_bin(w7,  v329, v332, v674, acc_w, acc_v);
-            accum_bin(w8,  v329, v332, v674, acc_w, acc_v);
-            accum_bin(w9,  v329, v332, v674, acc_w, acc_v);
-            accum_bin(w10, v329, v332, v674, acc_w, acc_v);
-            accum_bin(w11, v329, v332, v674, acc_w, acc_v);
-            accum_bin(w12, v329, v332, v674, acc_w, acc_v);
-            accum_bin(w13, v329, v332, v674, acc_w, acc_v);
-            accum_bin(w14, v329, v332, v674, acc_w, acc_v);
-            accum_bin(w15, v329, v332, v674, acc_w, acc_v);
+            uint w = lds[s * 33u + lane_id];
+            sum_lo += (w & 0xffffu);
+            sum_hi += (w >> 16u);
         }
+        float v674 = 1.0f / v332;
+        float lo = 0.001953125f * float(sum_lo);
+        float hi = 0.001953125f * float(sum_hi);
+        float acc_w = lo;
+        float acc_v = mad(lmul(lo, v329), v332, hi) * v674;
 
         RWTexture3D<float4> out_tex = ResourceDescriptorHeap[tex_slot(tab_b + 96u)];
         out_tex[uint3(group_id.x, group_id.y, lane_id)] = float4(acc_v, acc_w, acc_v, acc_v);

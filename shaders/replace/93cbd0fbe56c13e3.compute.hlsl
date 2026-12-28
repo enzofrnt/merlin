@@ -97,8 +97,8 @@ void main(uint3 group_id : SV_GroupID, uint3 tid : SV_GroupThreadID)
     float karis_scale = asfloat(r16.w);
 
     Texture2D<float4> tex_in = ResourceDescriptorHeap[tex_slot(tab_b + 32u)];
-    float2 uv_a = float2(lmul(inv_x, fx_h), lmul(inv_y, fy_h));
-    float2 uv_b = float2(lmul(inv_x, fx),   lmul(inv_y, fy));
+    float2 uv_a = float2(inv_x * fx_h, inv_y * fy_h);
+    float2 uv_b = float2(inv_x * fx,   inv_y * fy);
     float3 s_a = tex_in.SampleLevel(s0, uv_a, 0.0f).xyz;
     float3 s_b = tex_in.SampleLevel(s0, uv_b, 0.0f).xyz;
 
@@ -159,10 +159,15 @@ void main(uint3 group_id : SV_GroupID, uint3 tid : SV_GroupThreadID)
     float4 a_0p = lds_a[idx + 16u];
     float4 a_pp = lds_a[idx + 17u];
 
-    float4 sum_tl = ((a_mm + p_a) + a_0m) + a_m0;
-    float4 sum_tr = ((a_0m + p_a) + a_pm) + a_p0;
-    float4 sum_bl = ((a_m0 + p_a) + a_mp) + a_0p;
-    float4 sum_br = ((a_p0 + p_a) + a_0p) + a_pp;
+    float4 pa_0m = a_0m + p_a;
+    float4 pa_m0 = a_m0 + p_a;
+    float4 pa_p0 = a_p0 + p_a;
+    float4 pa_0p = a_0p + p_a;
+
+    float4 sum_tl = (a_mm + pa_0m) + a_m0;
+    float4 sum_tr = (pa_0m + a_pm) + a_p0;
+    float4 sum_bl = (pa_m0 + a_mp) + a_0p;
+    float4 sum_br = (pa_p0 + a_0p) + a_pp;
 
     float inv_tl = 1.0f / sum_tl.w;
     float inv_tr = 1.0f / sum_tr.w;
@@ -183,11 +188,7 @@ void main(uint3 group_id : SV_GroupID, uint3 tid : SV_GroupThreadID)
     bool ok = finite_f32(val.x) && finite_f32(val.y) && finite_f32(val.z);
     float3 clamped = ok ? clamp(val, 0.0f, 65535.0f) : float3(0.0f, 0.0f, 0.0f);
 
-    float3 out_rgb = float3(
-        lmul(mul_out.x, clamped.x),
-        lmul(mul_out.y, clamped.y),
-        lmul(mul_out.z, clamped.z)
-    );
+    float3 out_rgb = mul_out.xyz * clamped;
 
     RWTexture2D<float4> tex_out = ResourceDescriptorHeap[tex_slot(tab_b + 64u)];
     tex_out[int2(out_x, out_y)] = float4(out_rgb, mul_out.w);
