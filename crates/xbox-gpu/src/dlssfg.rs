@@ -468,8 +468,6 @@ pub(crate) struct Dispatched {
 struct InputCopies {
     depth: ID3D12Resource,
     vectors: ID3D12Resource,
-    /// Width, height and format of the title's two textures.
-    made_for: [(u64, u32, i32); 2],
 }
 
 /// A frame's inputs, from its dispatch to its present.
@@ -489,7 +487,24 @@ struct Inputs {
     camera: Option<Camera>,
 }
 
-static COPIES: Mutex<Option<Arc<InputCopies>>> = Mutex::new(None);
+/// Whether the 3-slot depth/motion-vector input copy ring and
+/// `RV_UNTIL_NEXT_PRESENT` XeSS FG tagging are enabled (`XBOX_XEFG_RING`, default on).
+pub(crate) fn xefg_ring_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("XBOX_XEFG_RING")
+            .ok()
+            .is_none_or(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"))
+    })
+}
+
+struct CopiesRing {
+    made_for: [(u64, u32, i32); 2],
+    slots: Vec<Arc<InputCopies>>,
+    next: usize,
+}
+
+static COPIES: Mutex<Option<CopiesRing>> = Mutex::new(None);
 
 /// Inputs by the title list their dispatch was recorded into, until that
 /// list is submitted; and whether there are any.
@@ -564,9 +579,15 @@ pub(crate) fn texture(desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES) 
 fn input_copies(depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Option<Arc<InputCopies>> {
     let (depth_desc, depth_key) = describe(depth);
     let (vectors_desc, vectors_key) = describe(vectors);
+    let want = if crate::xefg::on() && xefg_ring_enabled() { 3 } else { 1 };
     let mut slot = held(&COPIES);
-    if let Some(copies) = slot.as_ref().filter(|c| c.made_for == [depth_key, vectors_key]) {
-        return Some(copies.clone());
+    if let Some(ring) = slot
+        .as_mut()
+        .filter(|r| r.made_for == [depth_key, vectors_key] && r.slots.len() == want)
+    {
+        let idx = ring.next % ring.slots.len();
+        ring.next = (idx + 1) % ring.slots.len();
+        return Some(ring.slots[idx].clone());
     }
     // As the title's, less what only its own use needs: a copy is written
     // by copies and read by the feature.
@@ -575,19 +596,29 @@ fn input_copies(depth: &ID3D12Resource, vectors: &ID3D12Resource) -> Option<Arc<
         desc.Flags &= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
         desc
     };
-    let made = Arc::new(InputCopies {
-        depth: texture(&like(depth_desc), INPUT_REST)?,
-        vectors: texture(&like(vectors_desc), INPUT_REST)?,
-        made_for: [depth_key, vectors_key],
-    });
-    COPIES_MADE.fetch_add(1, Relaxed);
+    let d_desc = like(depth_desc);
+    let v_desc = like(vectors_desc);
+    let mut slots = Vec::with_capacity(want);
+    for _ in 0..want {
+        slots.push(Arc::new(InputCopies {
+            depth: texture(&d_desc, INPUT_REST)?,
+            vectors: texture(&v_desc, INPUT_REST)?,
+        }));
+    }
+    let first = slots[0].clone();
+    COPIES_MADE.fetch_add(want as u64, Relaxed);
     tracing::debug!(
         depth = format_args!("{}x{} format {}", depth_key.0, depth_key.1, depth_key.2),
         motion_vectors = format_args!("{}x{} format {}", vectors_key.0, vectors_key.1, vectors_key.2),
+        slots = want,
         "frame generation: copies of the frame's depth and motion vectors made"
     );
-    *slot = Some(made.clone());
-    Some(made)
+    *slot = Some(CopiesRing {
+        made_for: [depth_key, vectors_key],
+        slots,
+        next: 1 % want,
+    });
+    Some(first)
 }
 
 /// The title's upscaler dispatch was answered on `list`, the host side of
@@ -605,6 +636,7 @@ pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
     const COPY_SOURCE: u32 = 0x800;
     crate::list::uses(list, d.depth, COPY_SOURCE);
     crate::list::uses(list, d.vectors, COPY_SOURCE);
+    crate::cardzones::own(list, "layer: frame generation input copies");
     // SAFETY: an open host list; the title's two textures in the layouts
     // it hands them to its upscaler in, which shaders read and so a copy
     // may (`crate::barriers`); our two, which every list leaves in their

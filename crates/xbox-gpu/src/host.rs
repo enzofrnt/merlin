@@ -597,8 +597,8 @@ mod copy_runs_tests {
 static COALESCED_EXECS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 /// Depth-twin activity counters (`XBOX_CARD_TIMES`):
-/// `[skip_unasked, skip_synced, in_stencil_cs, in_copy, out_copy, out_plane_pass]`.
-static TWIN_BREAKDOWN: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+/// `[skip_unasked, skip_synced, in_stencil_cs, in_copy, out_copy, out_plane_pass, out_stencil_ps]`.
+static TWIN_BREAKDOWN: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
 
 /// Command-list submission counters (`XBOX_CARD_TIMES`):
 /// `[submitted_total, submitted_no_tex_with_barrier, skipped_untouched, skipped_released]`.
@@ -634,13 +634,14 @@ pub(crate) fn copy_line(frames: f64) {
     }
     if crate::cardzones::times() && twin_stats.iter().any(|&v| v > 0) {
         tracing::info!(
-            "depth twins per frame (XBOX_CARD_TIMES): skip_unasked {:.1}, skip_synced {:.1}, in_stencil_cs {:.1}, in_copy {:.1}, out_copy {:.1}, out_plane_pass {:.1}, uav_skipped {:.1}, batch_trans_saved {:.1}",
+            "depth twins per frame (XBOX_CARD_TIMES): skip_unasked {:.1}, skip_synced {:.1}, in_stencil_cs {:.1}, in_copy {:.1}, out_copy {:.1}, out_plane_pass {:.1}, out_stencil_ps {:.1}, uav_skipped {:.1}, batch_trans_saved {:.1}",
             twin_stats[0] as f64 / frames,
             twin_stats[1] as f64 / frames,
             twin_stats[2] as f64 / frames,
             twin_stats[3] as f64 / frames,
             twin_stats[4] as f64 / frames,
             twin_stats[5] as f64 / frames,
+            twin_stats[6] as f64 / frames,
             twin_saved[0] as f64 / frames,
             twin_saved[1] as f64 / frames,
         );
@@ -3089,23 +3090,83 @@ float plane(float4 p : SV_Position) : SV_Depth {
     return twin.Load(int4(int2(p.xy), 0, 0));
 }
 "#;
+pub(crate) const PLANE_STENCIL_ONLY: &str = r#"
+Texture2DArray<uint> stencil_twin : register(t0);
+uint plane(float4 p : SV_Position) : SV_StencilRef {
+    return stencil_twin.Load(int4(int2(p.xy), 0, 0));
+}
+"#;
+pub(crate) const PLANE_STEPS_STENCIL: &str = r#"
+Texture2DArray<uint> twin : register(t0);
+Texture2DArray<uint> stencil_twin : register(t1);
+struct Out { float depth : SV_Depth; uint stencil : SV_StencilRef; };
+Out plane(float4 p : SV_Position) {
+    int4 c = int4(int2(p.xy), 0, 0);
+    Out o;
+    o.depth = float(twin.Load(c)) * asfloat(0x37800080);
+    o.stencil = stencil_twin.Load(c);
+    return o;
+}
+"#;
+pub(crate) const PLANE_FLOATS_STENCIL: &str = r#"
+Texture2DArray<float> twin : register(t0);
+Texture2DArray<uint> stencil_twin : register(t1);
+struct Out { float depth : SV_Depth; uint stencil : SV_StencilRef; };
+Out plane(float4 p : SV_Position) {
+    int4 c = int4(int2(p.xy), 0, 0);
+    Out o;
+    o.depth = twin.Load(c);
+    o.stencil = stencil_twin.Load(c);
+    return o;
+}
+"#;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlaneMode {
+    DepthOnly(bool),
+    StencilOnly,
+    DepthAndStencil(bool),
+}
+
+fn ps_stencil_ref_supported() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let env_on = std::env::var("XBOX_OPT_TWIN_STENCIL_OUT")
+            .ok()
+            .is_none_or(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"));
+        let on = if env_on && let Some(h) = host() {
+            let mut opts = D3D12_FEATURE_DATA_D3D12_OPTIONS::default();
+            // SAFETY: plain feature query on live device.
+            let ok = unsafe {
+                h.device
+                    .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, (&raw mut opts).cast(), size_of_val(&opts) as u32)
+                    .is_ok()
+            };
+            ok && opts.PSSpecifiedStencilRefSupported.as_bool()
+        } else {
+            false
+        };
+        tracing::info!(on, "perf: PS-specified SV_StencilRef stencil twin_out (XBOX_OPT_TWIN_STENCIL_OUT)");
+        on
+    })
+}
 
 /// Views of twins the pass reads, in a heap of ours used as a ring.
 /// shortcut: a view must last until its list has run; with a pass for
 /// each command that writes a twin of a depth plane (a handful a frame)
 /// the ring is far from coming round.
-const PLANE_VIEWS: u32 = 256;
+const PLANE_VIEWS: u32 = 512;
 
-/// What the pass draws with: the heap of its views of twins, and per kind
-/// of twin (16-bit steps or floats) and depth format the root signature
-/// and pipeline, made when first needed (`None`: the host refused).
+/// What the pass draws with: the heap of its views of twins, and per mode
+/// and depth format the root signature and pipeline, made when first needed
+/// (`None`: the host refused).
 struct PlanePass {
     views: ID3D12DescriptorHeap,
     cpu: usize,
     gpu: u64,
     step: u32,
     next: AtomicU32,
-    made: Mutex<Vec<(bool, i32, Option<PlanePipeline>)>>,
+    made: Mutex<Vec<(PlaneMode, i32, Option<PlanePipeline>)>>,
 }
 
 /// The pass's root signature and pipeline for one kind of twin and one
@@ -3195,45 +3256,83 @@ pub(crate) fn compile(
 }
 
 impl PlanePass {
-    /// The root signature and pipeline for a twin of 16-bit steps (`steps`)
-    /// or of floats and the depth format `format`.
-    fn pipeline(&self, steps: bool, format: DXGI_FORMAT) -> Option<PlanePipeline> {
+    /// The root signature and pipeline for `mode` and the depth format `format`.
+    fn pipeline(&self, mode: PlaneMode, format: DXGI_FORMAT) -> Option<PlanePipeline> {
         let mut made = self.made.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, _, pipeline)) = made.iter().find(|m| (m.0, m.1) == (steps, format.0)) {
+        if let Some((_, _, pipeline)) = made.iter().find(|m| (m.0, m.1) == (mode, format.0)) {
             return pipeline.clone();
         }
-        let pipeline = match Self::make(steps, format) {
+        let pipeline = match Self::make(mode, format) {
             Ok(pipeline) => Some(pipeline),
             Err(e) => {
                 tracing::warn!(
                     error = %e,
-                    steps,
                     format = format.0,
                     "depth planes: no pipeline to draw one from its twin; such planes stay as they are"
                 );
                 None
             }
         };
-        made.push((steps, format.0, pipeline.clone()));
+        made.push((mode, format.0, pipeline.clone()));
         pipeline
     }
 
-    fn make(steps: bool, format: DXGI_FORMAT) -> windows::core::Result<PlanePipeline> {
+    fn make(mode: PlaneMode, format: DXGI_FORMAT) -> windows::core::Result<PlanePipeline> {
         use windows::core::s;
         let device = &host().ok_or_else(windows::core::Error::empty)?.device;
         let vs = compile(PLANE_CORNERS, s!("corner"), s!("vs_5_1"))?;
-        let source = if steps { PLANE_STEPS } else { PLANE_FLOATS };
+        let (source, num_srvs) = match mode {
+            PlaneMode::DepthOnly(true) => (PLANE_STEPS, 1u32),
+            PlaneMode::DepthOnly(false) => (PLANE_FLOATS, 1u32),
+            PlaneMode::StencilOnly => (PLANE_STENCIL_ONLY, 1u32),
+            PlaneMode::DepthAndStencil(true) => (PLANE_STEPS_STENCIL, 2u32),
+            PlaneMode::DepthAndStencil(false) => (PLANE_FLOATS_STENCIL, 2u32),
+        };
         let ps = compile(source, s!("plane"), s!("ps_5_1"))?;
         let code = |bytes: &[u8]| D3D12_SHADER_BYTECODE {
             pShaderBytecode: bytes.as_ptr().cast(),
             BytecodeLength: bytes.len(),
+        };
+        let stencil_replace = D3D12_DEPTH_STENCILOP_DESC {
+            StencilFailOp: D3D12_STENCIL_OP_KEEP,
+            StencilDepthFailOp: D3D12_STENCIL_OP_KEEP,
+            StencilPassOp: D3D12_STENCIL_OP_REPLACE,
+            StencilFunc: D3D12_COMPARISON_FUNC_ALWAYS,
+        };
+        let depth_stencil = match mode {
+            PlaneMode::DepthOnly(_) => D3D12_DEPTH_STENCIL_DESC {
+                DepthEnable: true.into(),
+                DepthWriteMask: D3D12_DEPTH_WRITE_MASK_ALL,
+                DepthFunc: D3D12_COMPARISON_FUNC_ALWAYS,
+                ..Default::default()
+            },
+            PlaneMode::StencilOnly => D3D12_DEPTH_STENCIL_DESC {
+                DepthEnable: false.into(),
+                DepthWriteMask: D3D12_DEPTH_WRITE_MASK_ZERO,
+                DepthFunc: D3D12_COMPARISON_FUNC_ALWAYS,
+                StencilEnable: true.into(),
+                StencilReadMask: 0xFF,
+                StencilWriteMask: 0xFF,
+                FrontFace: stencil_replace,
+                BackFace: stencil_replace,
+            },
+            PlaneMode::DepthAndStencil(_) => D3D12_DEPTH_STENCIL_DESC {
+                DepthEnable: true.into(),
+                DepthWriteMask: D3D12_DEPTH_WRITE_MASK_ALL,
+                DepthFunc: D3D12_COMPARISON_FUNC_ALWAYS,
+                StencilEnable: true.into(),
+                StencilReadMask: 0xFF,
+                StencilWriteMask: 0xFF,
+                FrontFace: stencil_replace,
+                BackFace: stencil_replace,
+            },
         };
         // SAFETY: `range` lives through serialization inside
         // `root_signature_from_params`; the PSO points at live data.
         unsafe {
             let range = D3D12_DESCRIPTOR_RANGE {
                 RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                NumDescriptors: 1,
+                NumDescriptors: num_srvs,
                 BaseShaderRegister: 0,
                 RegisterSpace: 0,
                 OffsetInDescriptorsFromTableStart: D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
@@ -3260,13 +3359,7 @@ impl PlanePass {
                     DepthClipEnable: true.into(),
                     ..Default::default()
                 },
-                // Every texel is written; stencil stays off.
-                DepthStencilState: D3D12_DEPTH_STENCIL_DESC {
-                    DepthEnable: true.into(),
-                    DepthWriteMask: D3D12_DEPTH_WRITE_MASK_ALL,
-                    DepthFunc: D3D12_COMPARISON_FUNC_ALWAYS,
-                    ..Default::default()
-                },
+                DepthStencilState: depth_stencil,
                 PrimitiveTopologyType: D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
                 DSVFormat: format,
                 SampleDesc: DXGI_SAMPLE_DESC {
@@ -3402,6 +3495,7 @@ fn record_stencil_in_compute(
     list: &ID3D12GraphicsCommandList,
     depth: &ID3D12Resource,
     twin: &ID3D12Resource,
+    pre_uav: bool,
 ) -> bool {
     let (Some(host), Some(pass)) = (host(), stencil_copy_pass()) else {
         return false;
@@ -3423,6 +3517,20 @@ fn record_stencil_in_compute(
         crate::barriers::WHOLE,
     );
     crate::barriers::record_textures(list, &[to_srv]);
+    if pre_uav {
+        // SAFETY: open list; `twin` is a live resource.
+        unsafe {
+            list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER {
+                Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+                Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+                Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                    UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
+                        pResource: std::mem::transmute_copy(twin),
+                    }),
+                },
+            }]);
+        }
+    }
     // SAFETY: open list; heap/root/PSO live for the process.
     unsafe {
         list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
@@ -3521,7 +3629,7 @@ fn record_plane_pass(
         19 => 20,
         typed => typed,
     });
-    let Some((root, pipeline)) = pass.pipeline(steps, format) else {
+    let Some((root, pipeline)) = pass.pipeline(PlaneMode::DepthOnly(steps), format) else {
         return;
     };
     let total_mips = u32::from(of.MipLevels);
@@ -3548,7 +3656,7 @@ fn record_plane_pass(
     }
     for slice in s0..s1 {
         for mip in m0..m1 {
-            let slot = pass.next.fetch_add(1, Ordering::Relaxed) % PLANE_VIEWS;
+            let slot = (pass.next.fetch_add(1, Ordering::Relaxed) % (PLANE_VIEWS / 2)) * 2;
             let view = D3D12_SHADER_RESOURCE_VIEW_DESC {
                 Format: DXGI_FORMAT(if steps { 57 } else { 41 }),
                 ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
@@ -3610,6 +3718,166 @@ fn record_plane_pass(
             crate::resource::PLANES[0].fetch_add(1, Ordering::Relaxed);
         }
     }
+}
+
+fn stencil_plane_mode_and_format(
+    depth: &ID3D12Resource,
+    plane: Option<&ID3D12Resource>,
+) -> Option<(PlaneMode, DXGI_FORMAT)> {
+    // SAFETY: live resources.
+    let of = unsafe { depth.GetDesc() };
+    let format = DXGI_FORMAT(match of.Format.0 {
+        44 | 45 => 45,
+        19 | 20 => 20,
+        _ => return None,
+    });
+    let mode = match plane {
+        Some(p) => {
+            // SAFETY: live resource.
+            let steps = unsafe { p.GetDesc() }.Format.0 == 53;
+            PlaneMode::DepthAndStencil(steps)
+        }
+        None => PlaneMode::StencilOnly,
+    };
+    Some((mode, format))
+}
+
+fn stencil_plane_pass_ready(depth: &ID3D12Resource, plane: Option<&ID3D12Resource>) -> bool {
+    let Some(pass) = plane_pass() else { return false };
+    let Some((mode, format)) = stencil_plane_mode_and_format(depth, plane) else { return false };
+    pass.pipeline(mode, format).is_some()
+}
+
+fn record_stencil_plane_pass(
+    list: &ID3D12GraphicsCommandList,
+    depth: &ID3D12Resource,
+    plane: Option<&ID3D12Resource>,
+    stencil: &ID3D12Resource,
+    sub: [u32; 6],
+) -> bool {
+    let (Some(host), Some(pass)) = (host(), plane_pass()) else {
+        return false;
+    };
+    let Some((mode, format)) = stencil_plane_mode_and_format(depth, plane) else {
+        return false;
+    };
+    let Some((root, pipeline)) = pass.pipeline(mode, format) else {
+        return false;
+    };
+    // SAFETY: live resource.
+    let of = unsafe { depth.GetDesc() };
+    let total_mips = u32::from(of.MipLevels);
+    let total_slices = u32::from(of.DepthOrArraySize);
+    let (s0, s1, m0, m1) = if sub == crate::barriers::WHOLE || sub[1] == 0 {
+        (0, total_slices, 0, total_mips)
+    } else {
+        (
+            sub[2].min(total_slices),
+            (sub[2] + sub[3]).min(total_slices),
+            sub[0].min(total_mips),
+            (sub[0] + sub[1]).min(total_mips),
+        )
+    };
+    // SAFETY: open list; pass resources live for the process.
+    unsafe {
+        list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
+        list.SetGraphicsRootSignature(&root);
+        list.SetPipelineState(&pipeline);
+        list.IASetPrimitiveTopology(
+            windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY(4),
+        );
+    }
+    let steps = matches!(mode, PlaneMode::DepthAndStencil(true));
+    for slice in s0..s1 {
+        for mip in m0..m1 {
+            let slot = (pass.next.fetch_add(1, Ordering::Relaxed) % (PLANE_VIEWS / 2)) * 2;
+            let cpu0 = D3D12_CPU_DESCRIPTOR_HANDLE {
+                ptr: pass.cpu + (slot * pass.step) as usize,
+            };
+            let gpu0 = D3D12_GPU_DESCRIPTOR_HANDLE {
+                ptr: pass.gpu + u64::from(slot * pass.step),
+            };
+            let stencil_view = D3D12_SHADER_RESOURCE_VIEW_DESC {
+                Format: DXGI_FORMAT(62), // DXGI_FORMAT_R8_UINT
+                ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
+                Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+                Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                    Texture2DArray: D3D12_TEX2D_ARRAY_SRV {
+                        MostDetailedMip: mip,
+                        MipLevels: 1,
+                        FirstArraySlice: slice,
+                        ArraySize: 1,
+                        ..Default::default()
+                    },
+                },
+            };
+            let target = D3D12_DEPTH_STENCIL_VIEW_DESC {
+                Format: format,
+                ViewDimension: D3D12_DSV_DIMENSION_TEXTURE2DARRAY,
+                Anonymous: D3D12_DEPTH_STENCIL_VIEW_DESC_0 {
+                    Texture2DArray: D3D12_TEX2D_ARRAY_DSV {
+                        MipSlice: mip,
+                        FirstArraySlice: slice,
+                        ArraySize: 1,
+                    },
+                },
+                ..Default::default()
+            };
+            let target = host.dsv(depth, Some(&target));
+            let (width, height) = ((of.Width >> mip).max(1) as u32, (of.Height >> mip).max(1));
+            // SAFETY: an open list; slots of our heap; live resources.
+            unsafe {
+                if let Some(p) = plane {
+                    let depth_view = D3D12_SHADER_RESOURCE_VIEW_DESC {
+                        Format: DXGI_FORMAT(if steps { 57 } else { 41 }),
+                        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
+                        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+                        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                            Texture2DArray: D3D12_TEX2D_ARRAY_SRV {
+                                MostDetailedMip: mip,
+                                MipLevels: 1,
+                                FirstArraySlice: slice,
+                                ArraySize: 1,
+                                ..Default::default()
+                            },
+                        },
+                    };
+                    let cpu1 = D3D12_CPU_DESCRIPTOR_HANDLE {
+                        ptr: pass.cpu + ((slot + 1) * pass.step) as usize,
+                    };
+                    host.device.CreateShaderResourceView(p, Some(&depth_view), cpu0);
+                    host.device.CreateShaderResourceView(stencil, Some(&stencil_view), cpu1);
+                    crate::shows::wrote(cpu0, Some(p), "as a fused pass's view of a depth plane");
+                    crate::shows::wrote(cpu1, Some(stencil), "as a fused pass's view of a stencil plane");
+                } else {
+                    host.device.CreateShaderResourceView(stencil, Some(&stencil_view), cpu0);
+                    crate::shows::wrote(cpu0, Some(stencil), "as a pass's view of a stencil plane");
+                }
+                list.SetGraphicsRootDescriptorTable(0, gpu0);
+                list.OMSetRenderTargets(0, None, false, Some(&target));
+                list.RSSetViewports(&[D3D12_VIEWPORT {
+                    TopLeftX: 0.0,
+                    TopLeftY: 0.0,
+                    Width: width as f32,
+                    Height: height as f32,
+                    MinDepth: 0.0,
+                    MaxDepth: 1.0,
+                }]);
+                list.RSSetScissorRects(&[RECT {
+                    left: 0,
+                    top: 0,
+                    right: width as i32,
+                    bottom: height as i32,
+                }]);
+                list.DrawInstanced(3, 1, 0, 0);
+            }
+            if plane.is_some() {
+                crate::resource::PLANES[0].fetch_add(1, Ordering::Relaxed);
+            }
+            crate::resource::TWINS[2].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    true
 }
 
 /// Records into `list` the copy of the subresources `sub` (a barrier's
@@ -12457,6 +12725,21 @@ impl HostList {
     /// (`crate::barriers`); the twin from its resting state and back.
     /// False, counted and said once, for a range of a depth texture with a
     /// stencil plane: its planes' twins are copied whole.
+    fn uav_barrier_resource(&self, resource: &ID3D12Resource) {
+        let barrier = D3D12_RESOURCE_BARRIER {
+            Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+            Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+            Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
+                    // SAFETY: borrowed pointer lives through `ResourceBarrier`.
+                    pResource: unsafe { std::mem::transmute_copy(resource) },
+                }),
+            },
+        };
+        // SAFETY: open list and live resource.
+        unsafe { self.list.ResourceBarrier(&[barrier]) };
+    }
+
     fn twin_copy(
         &self,
         depth: &std::sync::Arc<crate::resource::HostTexture>,
@@ -12489,7 +12772,7 @@ impl HostList {
         if colour
             && twin.through.is_some()
             && crate::perf_flags::opt_twin_fast()
-            && record_stencil_in_compute(&self.list, &depth.texture, &twin.colour.texture)
+            && record_stencil_in_compute(&self.list, &depth.texture, &twin.colour.texture, twin.colour_uav_bound())
         {
             TWIN_BREAKDOWN[2].fetch_add(1, Ordering::Relaxed);
             self.pass_state.store(true, Ordering::Relaxed);
@@ -12497,6 +12780,9 @@ impl HostList {
             return true;
         }
         TWIN_BREAKDOWN[if colour { 3 } else { 4 }].fetch_add(1, Ordering::Relaxed);
+        if colour && crate::perf_flags::opt_twin_fast() && twin.colour_uav_bound() {
+            note_twin_uav_skipped(1);
+        }
         self.own_use(&twin.colour, if colour { COPY_DEST } else { COPY_SOURCE });
         record_twin_copy(&self.list, depth, twin, sub, colour);
         self.own_use(&twin.colour, UNORDERED_ACCESS);
@@ -12531,6 +12817,9 @@ impl HostList {
             named.entry(std::sync::Arc::as_ptr(depth) as usize).or_insert_with(|| Named::of(depth)).write = true;
         }
         crate::cardzones::own(self, "layer: depth textures and their twins");
+        if colour && crate::perf_flags::opt_twin_fast() && twin.colour_uav_bound() {
+            note_twin_uav_skipped(1);
+        }
         self.own_use(&twin.colour, if colour { COPY_DEST } else { COPY_SOURCE });
         for &sub in subs {
             TWIN_BREAKDOWN[if colour { 3 } else { 4 }].fetch_add(1, Ordering::Relaxed);
@@ -12574,6 +12863,9 @@ impl HostList {
                 || twin.colour_unasked_settled())
         {
             TWIN_BREAKDOWN[0].fetch_add(1, Ordering::Relaxed);
+            if crate::perf_flags::opt_twin_fast() && twin.colour_uav_bound() {
+                self.uav_barrier_resource(&twin.colour.texture);
+            }
             self.holds_twin(twin);
             return;
         }
@@ -12591,6 +12883,9 @@ impl HostList {
                 entry.twin_colour_synced = false;
                 twin.set_colour_synced(None);
                 drop(named);
+                if crate::perf_flags::opt_twin_fast() && twin.colour_uav_bound() {
+                    self.uav_barrier_resource(&twin.colour.texture);
+                }
                 self.holds_twin(twin);
                 return;
             }
@@ -12620,6 +12915,9 @@ impl HostList {
             let skip_unasked = Self::twin_skip_unasked();
             if skip_unasked && twin.colour_unasked_settled() {
                 TWIN_BREAKDOWN[0].fetch_add(subs.len() as u64, Ordering::Relaxed);
+                if twin.colour_uav_bound() {
+                    self.uav_barrier_resource(&twin.colour.texture);
+                }
                 self.holds_twin(twin);
                 return;
             }
@@ -12672,6 +12970,60 @@ impl HostList {
             return false;
         }
         let key = std::sync::Arc::as_ptr(depth) as usize;
+        if twin.through.is_some()
+            && copy_colour
+            && sub == crate::barriers::WHOLE
+            && !self.is_compute()
+            && crate::perf_flags::opt_twin_fast()
+            && ps_stencil_ref_supported()
+        {
+            let plane_opt = if draw_plane { twin.plane_if_made() } else { None };
+            if stencil_plane_pass_ready(&depth.texture, plane_opt.map(|p| &p.texture)) {
+                self.holds_twin(twin);
+                {
+                    let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
+                    let n = named.entry(key).or_insert_with(|| Named::of(depth));
+                    n.write = true;
+                    let synced = !n.depth_writable_layout;
+                    n.twin_colour_synced = synced;
+                    twin.set_colour_synced(synced.then_some(depth.as_ref()));
+                }
+                *copied_colour = true;
+                #[cfg(feature = "diagnostics")]
+                crate::barriers::stats::add(crate::barriers::stats::TWINS_OUT, 1);
+                crate::cardzones::own(self, "layer: depth textures and their twins");
+                let fused = fuse_after && crate::perf_flags::opt_twin_fast();
+                crate::query::outside(self, || {
+                    let [write, back] = crate::barriers::depth_written(depth);
+                    crate::barriers::record_textures(&self.list, &[write]);
+                    self.own_use(&twin.colour, PIXEL_SHADER_RESOURCE);
+                    if let Some(plane) = plane_opt {
+                        self.own_use(plane, PIXEL_SHADER_RESOURCE);
+                    }
+                    if record_stencil_plane_pass(
+                        &self.list,
+                        &depth.texture,
+                        plane_opt.map(|p| &p.texture),
+                        &twin.colour.texture,
+                        sub,
+                    ) {
+                        TWIN_BREAKDOWN[6].fetch_add(1, Ordering::Relaxed);
+                        if plane_opt.is_some() {
+                            TWIN_BREAKDOWN[5].fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                    self.own_use(&twin.colour, UNORDERED_ACCESS);
+                    if let Some(plane) = plane_opt {
+                        self.own_use(plane, UNORDERED_ACCESS);
+                    }
+                    if !fused {
+                        crate::barriers::record_textures(&self.list, &[back]);
+                    }
+                });
+                self.pass_state.store(true, Ordering::Relaxed);
+                return fused;
+            }
+        }
         if copy_colour {
             if !self.twin_copy(depth, twin, sub, false) {
                 return false;
@@ -18266,5 +18618,19 @@ mod present_pacing_tests {
         assert_eq!(landable(&line, [50, 11]), 2);
         // Only flight 0 done: lands flight 0 only.
         assert_eq!(landable(&line, [50, 10]), 1);
+    }
+
+    #[test]
+    fn stencil_plane_ps51_shaders_compile() {
+        use windows::core::s;
+        for (src, label) in [
+            (super::PLANE_STENCIL_ONLY, "stencil_only"),
+            (super::PLANE_STEPS_STENCIL, "steps_stencil"),
+            (super::PLANE_FLOATS_STENCIL, "floats_stencil"),
+        ] {
+            let bytes = super::compile(src, s!("plane"), s!("ps_5_1"))
+                .unwrap_or_else(|e| panic!("{label} failed to compile: {e}"));
+            assert!(!bytes.is_empty(), "{label} produced empty bytecode");
+        }
     }
 }

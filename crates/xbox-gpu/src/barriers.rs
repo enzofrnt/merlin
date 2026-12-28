@@ -1106,6 +1106,8 @@ impl Read {
         };
         if let Some(twin) = twin {
             let [from, to] = r.layout;
+            let queues_twin_in =
+                to == LAYOUT_UNORDERED_ACCESS && !matches!(from, LAYOUT_UNORDERED_ACCESS | LAYOUT_UNDEFINED);
             // The twin is only read/written in UNORDERED_ACCESS (and its
             // entry/exit copies); skip emitting a global barrier for non-UAV
             // depth transitions (e.g. DEPTH_STENCIL_WRITE <-> SHADER_RESOURCE).
@@ -1113,7 +1115,10 @@ impl Read {
                 if crate::perf_flags::opt_twin_fast() {
                     // Emit resource-scoped legacy UAV barriers on the twin(s)
                     // instead of widening to a global ACCESS_COMMON L2 flush.
-                    if twin.colour_uav_bound() {
+                    // When `twin_in` follows on the same barrier, its
+                    // `UAV -> COPY_DEST -> UAV` bracket already orders `colour`;
+                    // skip/compute-stencil paths emit a scoped UAV barrier there.
+                    if twin.colour_uav_bound() && !queues_twin_in {
                         self.twin_uavs.push(twin.colour.texture.clone());
                     }
                     if twin.plane_uav_bound()
@@ -1125,7 +1130,7 @@ impl Read {
                     self.take(Global { sync: r.sync, access: r.access });
                 }
             }
-            if to == LAYOUT_UNORDERED_ACCESS && !matches!(from, LAYOUT_UNORDERED_ACCESS | LAYOUT_UNDEFINED) {
+            if queues_twin_in {
                 self.twins.push((true, at, twin, r.sub));
             } else if from == LAYOUT_UNORDERED_ACCESS && !matches!(to, LAYOUT_UNORDERED_ACCESS | LAYOUT_UNDEFINED) {
                 self.twins.push((false, at, twin, r.sub));

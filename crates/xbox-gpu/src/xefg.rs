@@ -38,6 +38,7 @@ const RES_HUDLESS_COLOR: u32 = 0;
 const RES_DEPTH: u32 = 1;
 const RES_MOTION_VECTOR: u32 = 2;
 const RES_BACK_BUFFER: u32 = 4;
+const RV_UNTIL_NEXT_PRESENT: u32 = 0;
 const RV_ONLY_NOW: u32 = 1;
 const UI_MODE_BACKBUFFER_HUDLESS: u32 = 4;
 const LOG_WARNING: u32 = 2;
@@ -265,6 +266,9 @@ struct Running {
     slept: Option<u32>,
     /// Consecutive tagged frames since the last pause/untagged frame, for resume hysteresis.
     tagged_streak: u32,
+    /// Two-slot hold keeping the current and previous frame's depth/MV copies alive across async Present().
+    held_inputs: [Option<[ID3D12Resource; 2]>; 2],
+    held_slot: usize,
     meter: Meter,
 }
 
@@ -361,6 +365,15 @@ fn should_enable_after_tag(currently_enabled: bool, tagged_streak: u32) -> bool 
     currently_enabled || tagged_streak >= 2
 }
 
+fn input_validity(ring_on: bool) -> u32 {
+    if ring_on { RV_UNTIL_NEXT_PRESENT } else { RV_ONLY_NOW }
+}
+
+fn record_held_input<T>(slots: &mut [Option<T>; 2], cursor: &mut usize, value: T) {
+    slots[*cursor % 2] = Some(value);
+    *cursor ^= 1;
+}
+
 /// Intel's proxy swap chain for `hwnd` in place of a plain one, when XeSS FG is asked for; `None` (asked for or
 /// not) leaves the plain one to the caller. Depth inverted, motion vectors at render size without jitter: the
 /// title's (1.0.2.1); a frame of another kind is presented without generation.
@@ -425,11 +438,13 @@ pub(crate) fn swap_chain(
     let interpolated = (asked() - 1).min(props.max_supported_interpolations.max(1));
     // SAFETY: as above.
     unsafe { (api.set_interpolated)(fg, interpolated) };
+    let rv_until_next_present = crate::dlssfg::xefg_ring_enabled();
     tracing::info!(
         version = VERSION.get().map_or("?", String::as_str),
         asked = asked(),
         most = props.max_supported_interpolations + 1,
         multiplier = interpolated + 1,
+        rv_until_next_present,
         "XeSS frame generation: its swap chain presents"
     );
     *held() = Some(Running {
@@ -441,6 +456,8 @@ pub(crate) fn swap_chain(
         tagged: false,
         slept: None,
         tagged_streak: 0,
+        held_inputs: [None, None],
+        held_slot: 0,
         meter: Meter::new(),
     });
     PRESENTS.store(true, Relaxed);
@@ -515,9 +532,10 @@ pub(crate) fn tag(
     }
     let was_enabled = r.enabled;
     set_enabled(api, r, true);
-    let tag = |kind: u32, res: &ID3D12Resource, (base, size): ([u32; 2], [u32; 2]), state: D3D12_RESOURCE_STATES| ResourceData {
+    let in_validity = input_validity(crate::dlssfg::xefg_ring_enabled());
+    let tag = |kind: u32, validity: u32, res: &ID3D12Resource, (base, size): ([u32; 2], [u32; 2]), state: D3D12_RESOURCE_STATES| ResourceData {
         kind,
-        validity: RV_ONLY_NOW,
+        validity,
         base,
         size,
         resource: res.as_raw(),
@@ -536,24 +554,27 @@ pub(crate) fn tag(
     let raw = list.as_raw();
     let inputs_area = ([0, 0], input.vectors_size);
     let picture = picture_area(bars, size);
-    // SAFETY: a live context and an open list; the resources live until the list has run (the frame's copies are
-    // kept by the next frame's dispatch only after this present).
+    // SAFETY: a live context and an open list; depth/motion-vector copies come from the 3-slot ring
+    // (held here across two presents as well as on the copy list) so `RV_UNTIL_NEXT_PRESENT` avoids
+    // redundant internal copies, while HUD-less/back-buffer stay `RV_ONLY_NOW` since the title's
+    // texture transitions back at the end of `present's copy`.
     let code = unsafe {
-        let mut code = (api.tag_resource)(r.fg, raw, id, &tag(RES_DEPTH, &input.depth, inputs_area, rest));
+        let mut code = (api.tag_resource)(r.fg, raw, id, &tag(RES_DEPTH, in_validity, &input.depth, inputs_area, rest));
         if code == SUCCESS {
-            code = (api.tag_resource)(r.fg, raw, id, &tag(RES_MOTION_VECTOR, &input.vectors, inputs_area, rest));
+            code = (api.tag_resource)(r.fg, raw, id, &tag(RES_MOTION_VECTOR, in_validity, &input.vectors, inputs_area, rest));
         }
         if code == SUCCESS {
-            code = (api.tag_resource)(r.fg, raw, id, &tag(RES_HUDLESS_COLOR, hudless, picture, hudless_state));
+            code = (api.tag_resource)(r.fg, raw, id, &tag(RES_HUDLESS_COLOR, RV_ONLY_NOW, hudless, picture, hudless_state));
         }
         if code == SUCCESS && bars.is_some() {
-            code = (api.tag_resource)(r.fg, raw, id, &tag(RES_BACK_BUFFER, hudless, picture, hudless_state));
+            code = (api.tag_resource)(r.fg, raw, id, &tag(RES_BACK_BUFFER, RV_ONLY_NOW, hudless, picture, hudless_state));
         }
         if code == SUCCESS {
             code = (api.tag_constants)(r.fg, id, &constants);
         }
         code
     };
+    record_held_input(&mut r.held_inputs, &mut r.held_slot, [input.depth.clone(), input.vectors.clone()]);
     if code != SUCCESS {
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
@@ -668,7 +689,7 @@ pub(crate) fn after_present() {
 
 #[cfg(test)]
 mod tests {
-    use super::should_enable_after_tag;
+    use super::{RV_ONLY_NOW, RV_UNTIL_NEXT_PRESENT, input_validity, record_held_input, should_enable_after_tag};
 
     #[test]
     fn enable_after_tag_uses_two_frame_hysteresis() {
@@ -677,6 +698,20 @@ mod tests {
         assert!(should_enable_after_tag(false, 2));
         assert!(should_enable_after_tag(false, 5));
         assert!(should_enable_after_tag(true, 1));
+    }
+
+    #[test]
+    fn input_validity_and_hold_rotation() {
+        assert_eq!(input_validity(true), RV_UNTIL_NEXT_PRESENT);
+        assert_eq!(input_validity(false), RV_ONLY_NOW);
+        let mut slots = [None, None];
+        let mut cursor = 0;
+        record_held_input(&mut slots, &mut cursor, 10u32);
+        assert_eq!((slots, cursor), ([Some(10), None], 1));
+        record_held_input(&mut slots, &mut cursor, 20u32);
+        assert_eq!((slots, cursor), ([Some(10), Some(20)], 0));
+        record_held_input(&mut slots, &mut cursor, 30u32);
+        assert_eq!((slots, cursor), ([Some(30), Some(20)], 1));
     }
 
     #[test]
