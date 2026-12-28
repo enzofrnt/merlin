@@ -3868,7 +3868,6 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
     }
     // The builds.
     let mut descs = Vec::new();
-    let mut built_resources: Vec<ID3D12Resource> = Vec::new();
     // Each build's scratch: the title's (a host address) or a range of the layer's buffer (an
     // offset in it, for a rehydrate).
     let mut scratch_at: Vec<Result<u64, u64>> = Vec::new();
@@ -4035,10 +4034,6 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             let (compacted, updated) =
                 if updating { (m.get(&job.dest).and_then(|s| s.compacted.clone()), slot) } else { (slot, None) };
             let spanned_bytes = job.span.as_ref().map_or(0, |s| s.1);
-            let raw_dest = resource.as_raw();
-            if !built_resources.iter().any(|r| r.as_raw() == raw_dest) {
-                built_resources.push(resource.clone());
-            }
             put(
                 m,
                 job.dest,
@@ -4174,19 +4169,7 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
             });
             l4.BuildRaytracingAccelerationStructure(desc, info.as_ref().map(std::slice::from_ref));
         }
-        if coalesce_rt && !built_resources.is_empty() && built_resources.len() <= 4 {
-            let mut after: Vec<D3D12_RESOURCE_BARRIER> =
-                built_resources.iter().map(uav_barrier_for).collect();
-            if let Some(p) = &post {
-                after.push(transition(
-                    &p.resource,
-                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                    D3D12_RESOURCE_STATE_COPY_SOURCE,
-                ));
-                l.keep(&p.resource);
-            }
-            l4.ResourceBarrier(&after);
-        } else if coalesce_rt && let Some(p) = &post {
+        if coalesce_rt && let Some(p) = &post {
             l4.ResourceBarrier(&[
                 uav_barrier(),
                 transition(
@@ -4486,19 +4469,6 @@ fn uav_barrier() -> D3D12_RESOURCE_BARRIER {
         Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
         Anonymous: D3D12_RESOURCE_BARRIER_0 {
             UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER { pResource: std::mem::ManuallyDrop::new(None) }),
-        },
-    }
-}
-
-fn uav_barrier_for(resource: &ID3D12Resource) -> D3D12_RESOURCE_BARRIER {
-    D3D12_RESOURCE_BARRIER {
-        Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
-        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
-        Anonymous: D3D12_RESOURCE_BARRIER_0 {
-            UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
-                // SAFETY: borrowed pointer lives through `ResourceBarrier`.
-                pResource: unsafe { std::mem::transmute_copy(resource) },
-            }),
         },
     }
 }
