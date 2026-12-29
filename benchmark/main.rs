@@ -1229,6 +1229,7 @@ fn configure_command(
     if opt(opts, "byte_views", "default") == "off" {
         cmd.env("XBOX_BYTE_VIEWS", "0");
     }
+    set_if_not_default(cmd, "worker_poll_us", "XBOX_WORKER_POLL_US", "default");
 
     cmd.arg("run").arg(game_exe).arg("--execute");
     if series_s {

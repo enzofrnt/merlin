@@ -2,6 +2,17 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.0.5] - 2026-12-29
+
+### Added
+- **DittoSR 0.7.1 Upscaler, GameSetup Integration & XeSS FG HUD Readout:** Added first-class `dittosr` upscaler support (`XBOX_UPSCALER=dittosr`, live `F10` switching, and `GameSetup.exe`), isolated FidelityFX provider loading from `runner\bin\dittosr\`, concise `DittoSR 0.7.1` HUD/status labels, fixed XeSS FG framerate display in both Full (`23 (46) fps`) and Mini (`FG 46`) performance HUDs, and fixed `GameSetup.exe` `Auto` / `XeSS FG` / `FSR FG` switching and persistence.
+- **Native RenoDX HDR Tone Mapping & Live F10 Grading:** Added runtime RenoDX DXIL join (`hdr_join.ll`, `b13/space50` root CBV, finite bloom clamp, PQ output dither), 8 tone mappers (`RenoDX`, `PsychoV-22`, `RenoDRT`, `ACES`, `DICE`, `Reinhard`, `Vanilla`, `Off`), HDR10 static metadata refresh, 23 live `F10` HDR/grading controls, and launcher/`options.ini` HDR options (`hdr`, `hdr_tonemap`, `hdr_peak_nits`, `hdr_paper_white`).
+- **Shader Compiler, Override & GPU Frame-Pacing Optimizations:** Added translator-wide `t252` descriptor table LCA hoisting (`XBOX_OPT_HOIST_T252`), 3-slot XeSS FG input ring (`RV_UNTIL_NEXT_PRESENT`) with two-frame resume hysteresis, fused `SV_StencilRef` depth-twin out, optimized post-process/exposure-histogram/bloom-downsample shader overrides, `CS_ShadowTileBalanceRTCost` loop clamp, bit-exact short `f32->f16` subnormal lowering, and `XBOX_SHADER_SAVE_ONLY` hash filter passthrough.
+- **Visual Parity Fixes & Presets:** Added bounded stride-64 RT paint SRVs, live DOF toggle, `16x-sharp` negative mip LOD bias, live sun shadow sharpness (`100%–2000%`), hair tile shadows, extended tree LOD, water disturber order fix, auto-exposure & weather fixes, `settings-ps5-pro.ini` preset, and `worker_poll_us` passthrough in `benchmark.exe`.
+
+### Notes
+- **Shader Cache:** Includes `crates/xbox-shader` lowering and optimization upgrades — triggers a one-time shader/pipeline cache rebuild on first launch when upgrading from `v0.0.4`.
+
 ## [v0.0.4] - 2026-12-26
 
 ### Added
