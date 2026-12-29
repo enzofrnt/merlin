@@ -461,6 +461,32 @@ fn hoist_loop_enabled() -> bool {
     ov.unwrap_or_else(crate::emit::amd_fast_lower)
 }
 
+fn hoist_t252_enabled() -> bool {
+    static OVERRIDE: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    let ov = *OVERRIDE.get_or_init(|| {
+        match std::env::var("XBOX_OPT_HOIST_T252").ok().as_deref().map(str::trim) {
+            Some("1" | "on" | "true" | "yes") => Some(true),
+            Some("0" | "off" | "false" | "no") => Some(false),
+            _ => None,
+        }
+    });
+    ov.unwrap_or_else(crate::emit::amd_fast_lower)
+}
+
+fn dom_lca(idom: &[usize], depth: &[usize], mut a: usize, mut b: usize) -> usize {
+    while depth[a] > depth[b] {
+        a = idom[a];
+    }
+    while depth[b] > depth[a] {
+        b = idom[b];
+    }
+    while a != b {
+        a = idom[a];
+        b = idom[b];
+    }
+    a
+}
+
 /// The comparison that holds exactly when `p` does not (floats 0-15,
 /// integers 32-41).
 pub(super) fn opposite(p: u8) -> u8 {
@@ -775,7 +801,8 @@ impl Module {
             }
             let do_loop = passes & REUSE != 0 && hoist_loop_enabled();
             let do_entry = passes & REUSE != 0 && hoist_entry_enabled();
-            if do_loop || do_entry {
+            let do_t252 = passes & (REUSE | FIXED) == (REUSE | FIXED) && hoist_t252_enabled();
+            if do_loop || do_entry || do_t252 {
                 for _ in 0..2 {
                     let mut moved = false;
                     if do_loop {
@@ -783,6 +810,9 @@ impl Module {
                     }
                     if do_entry {
                         moved |= self.hoist_entry_invariants();
+                    }
+                    if do_t252 {
+                        moved |= self.hoist_duplicate_table_loads();
                     }
                     if !moved {
                         break;
@@ -3290,6 +3320,183 @@ impl Module {
             Some(tables.contains(&field(0)?) && field(2)? == u64::from(ROOT_CBV_SPACE) && field(3)? == 0)
         };
         binding().unwrap_or(false)
+    }
+
+    /// Whether `h` is the read-only host descriptor-table buffer (`t252 space1`).
+    fn is_slot_tables_handle(&self, h: V, ff: &FixedFuncs) -> bool {
+        let call = |v: V, expected_fn: Option<u32>| -> Option<&[V]> {
+            let target = expected_fn?;
+            let V::Inst(a) = v else { return None };
+            let Op::Call(f, args) = &self.insts[a as usize].op else {
+                return None;
+            };
+            (*f == target).then_some(&args[..])
+        };
+        let binding = || -> Option<bool> {
+            let annotated = call(h, ff.annotate)?;
+            let made = call(*annotated.get(1)?, ff.binding)?;
+            let V::Const(bind) = *made.get(1)? else {
+                return None;
+            };
+            let Const::Aggregate(fields) = &self.consts[bind as usize].1 else {
+                return None;
+            };
+            let field = |n: usize| match self.consts[*fields.get(n)? as usize].1 {
+                Const::Int(x) => Some(x as u64 & 0xffff_ffff),
+                _ => None,
+            };
+            Some(field(0)? == u64::from(SLOT_TABLES) && field(2)? == u64::from(ROOT_CBV_SPACE) && field(3)? == 0)
+        };
+        binding().unwrap_or(false)
+    }
+
+    /// Hoists duplicate `t252` (`SLOT_TABLES`) scalar `rawBufferLoad.i32` table lookups
+    /// of the form `((base + const_k) >> 5) << 2` across sibling branches into their
+    /// dominator-tree LCA so subsequent `merge()` deduplicates them.
+    fn hoist_duplicate_table_loads(&mut self) -> bool {
+        if self.blocks.len() <= 2 {
+            return false;
+        }
+        const MAX_HOIST_T252: usize = 24;
+        let tree = self.dominator_tree();
+        let ff = self.fixed_funcs();
+        let mut def_block = vec![usize::MAX; self.insts.len()];
+        let mut dom_depth = vec![0usize; self.blocks.len()];
+        for &b in &tree.order {
+            if b != 0 && tree.idom[b] != usize::MAX {
+                dom_depth[b] = dom_depth[tree.idom[b]] + 1;
+            }
+            for &id in self.blocks[b].phis.iter().chain(&self.blocks[b].body) {
+                def_block[id as usize] = b;
+            }
+        }
+
+        struct Group {
+            func_id: u32,
+            op139: V,
+            undef_arg: V,
+            mask_arg: V,
+            align_arg: V,
+            blocks: Vec<usize>,
+        }
+        let mut groups: FxHashMap<(u32, u32, u32), Group> = FxHashMap::default();
+        for &b in &tree.order {
+            for &i in &self.blocks[b].body {
+                let Op::Call(f, args) = &self.insts[i as usize].op else {
+                    continue;
+                };
+                if !ff.buf_load[*f as usize]
+                    || self.funcs[*f as usize].name != "dx.op.rawBufferLoad.i32"
+                    || args.len() != 6
+                {
+                    continue;
+                }
+                if self.int_k(args[0]) != Some((32, 139))
+                    || self.int_k(args[4]) != Some((8, 1)) && self.int_k(args[4]).map(|(_, m)| m) != Some(1)
+                    || self.int_k(args[5]).map(|(_, a)| a) != Some(4)
+                {
+                    continue;
+                }
+                let V::Inst(handle_id) = args[1] else {
+                    continue;
+                };
+                if !self.is_slot_tables_handle(args[1], &ff) {
+                    continue;
+                }
+                let V::Inst(shl_id) = args[2] else {
+                    continue;
+                };
+                let Op::Bin(Bin::Shl, V::Inst(shr_id), shl_k) = self.insts[shl_id as usize].op else {
+                    continue;
+                };
+                if self.int_k(shl_k).map(|(_, k)| k) != Some(2) {
+                    continue;
+                }
+                let Op::Bin(Bin::LShr, sum_v, shr_k) = self.insts[shr_id as usize].op else {
+                    continue;
+                };
+                if self.int_k(shr_k).map(|(_, k)| k) != Some(5) {
+                    continue;
+                }
+                let V::Inst(sum_id) = sum_v else {
+                    continue;
+                };
+                let (base_id, const_k) = match self.insts[sum_id as usize].op {
+                    Op::Bin(Bin::Add, V::Inst(a), k) => match self.int_k(k) {
+                        Some((32, kv)) => (a, kv as u32),
+                        _ => (sum_id, 0u32),
+                    },
+                    Op::Bin(Bin::Add, k, V::Inst(a)) => match self.int_k(k) {
+                        Some((32, kv)) => (a, kv as u32),
+                        _ => (sum_id, 0u32),
+                    },
+                    _ => (sum_id, 0u32),
+                };
+                groups
+                    .entry((handle_id, base_id, const_k))
+                    .or_insert_with(|| Group {
+                        func_id: *f,
+                        op139: args[0],
+                        undef_arg: args[3],
+                        mask_arg: args[4],
+                        align_arg: args[5],
+                        blocks: Vec::new(),
+                    })
+                    .blocks
+                    .push(b);
+            }
+        }
+
+        let mut eligible: Vec<((u32, u32, u32), usize, usize, Group)> = Vec::new();
+        for (key @ (handle_id, base_id, _), g) in groups {
+            if g.blocks.len() < 2 {
+                continue;
+            }
+            let mut lca = g.blocks[0];
+            for &b in &g.blocks[1..] {
+                lca = dom_lca(&tree.idom, &dom_depth, lca, b);
+            }
+            if g.blocks.contains(&lca) {
+                continue;
+            }
+            let h_def = def_block[handle_id as usize];
+            let b_def = def_block[base_id as usize];
+            if h_def == usize::MAX
+                || b_def == usize::MAX
+                || !dominates(&tree.idom, h_def, lca)
+                || !dominates(&tree.idom, b_def, lca)
+            {
+                continue;
+            }
+            eligible.push((key, g.blocks.len(), lca, g));
+        }
+        eligible.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| a.2.cmp(&b.2))
+                .then_with(|| (a.0).2.cmp(&(b.0).2))
+                .then_with(|| (a.0).1.cmp(&(b.0).1))
+        });
+
+        let mut hoisted = 0usize;
+        for ((handle_id, base_id, const_k), _, lca, g) in eligible.into_iter().take(MAX_HOIST_T252) {
+            let sum = if const_k != 0 {
+                let k = self.i32(const_k);
+                self.bin(lca, Bin::Add, V::Inst(base_id), k)
+            } else {
+                V::Inst(base_id)
+            };
+            let k5 = self.i32(5);
+            let shr = self.bin(lca, Bin::LShr, sum, k5);
+            let k2 = self.i32(2);
+            let off = self.bin(lca, Bin::Shl, shr, k2);
+            self.call(
+                lca,
+                V::Func(g.func_id),
+                vec![g.op139, V::Inst(handle_id), off, g.undef_arg, g.mask_arg, g.align_arg],
+            );
+            hoisted += 1;
+        }
+        hoisted > 0
     }
 
     /// Per instruction: how the handles `createHandleFromHeap` makes with it as their index
@@ -8390,6 +8597,119 @@ mod tests {
         assert!(has_call(pre_loop, cb_fn), "cbufferLoadLegacy must hoist into pre_loop");
         assert!(has_call(pre_loop, wrl_fn), "waveReadLaneFirst must hoist into pre_loop");
         assert!(!has_call(loop_hdr, wrl_fn), "waveReadLaneFirst must leave loop_hdr");
+    }
+
+    #[test]
+    fn hoist_duplicate_t252_table_loads_to_lca() {
+        let mut m = Module::default();
+        let void = m.void();
+        let i1t = m.int(1);
+        let i8t = m.int(8);
+        let i32t = m.int(32);
+        let i8p = m.ptr(i8t);
+        let hty = m.named_struct("dx.types.Handle", vec![i8p]);
+        let rb_ty = m.named_struct("dx.types.ResBind", vec![i32t, i32t, i32t, i8t]);
+        let rp_ty = m.named_struct("dx.types.ResourceProperties", vec![i32t, i32t]);
+        let res_ret = m.named_struct("dx.types.ResRet.i32", vec![i32t, i32t, i32t, i32t, i32t]);
+        let fty = m.func_ty(void, vec![]);
+        let _main = m.function("main", fty, None, true);
+        let entry = m.new_block();
+        let b_left = m.new_block();
+        let b_right = m.new_block();
+        let b_join = m.new_block();
+
+        let mk_bind_ty = m.func_ty(hty, vec![i32t, rb_ty, i32t, i1t]);
+        let mk_bind = m.function("dx.op.createHandleFromBinding", mk_bind_ty, Some(Attr::ReadNone), false);
+        let ann_ty = m.func_ty(hty, vec![i32t, hty, rp_ty]);
+        let ann = m.function("dx.op.annotateHandle", ann_ty, Some(Attr::ReadNone), false);
+        let load_ty = m.func_ty(res_ret, vec![i32t, hty, i32t, i32t, i8t, i32t]);
+        let load_fn = m.function("dx.op.rawBufferLoad.i32", load_ty, Some(Attr::ReadOnly), false);
+        let read_ty = m.func_ty(i32t, vec![i32t, i32t]);
+        let read_fn = m.function("dx.op.groupId.i32", read_ty, Some(Attr::ReadNone), false);
+        let sink_ty = m.func_ty(void, vec![i32t]);
+        let sink_fn = m.function("sink", sink_ty, None, false);
+
+        let (k0, k1_i1, k2, k4, k5, k139, k216, k217, k94) = (
+            m.i32(0),
+            m.int_const(i1t, 0),
+            m.i32(2),
+            m.i32(4),
+            m.i32(5),
+            m.i32(139),
+            m.i32(216),
+            m.i32(217),
+            m.i32(94),
+        );
+        let (m1, undef32) = (m.i8(1), m.undef(i32t));
+        let k_space = m.i32(u32::from(ROOT_CBV_SPACE));
+        let k_cls = m.i8(0);
+        let k_tbl = m.i32(u32::from(SLOT_TABLES));
+        let k_mem = m.i32(u32::from(SLOT_MEMORY));
+        let k11 = m.i32(11);
+        let rb_tbl = m.aggregate(rb_ty, &[k_tbl, k_tbl, k_space, k_cls]);
+        let rb_mem = m.aggregate(rb_ty, &[k_mem, k_mem, k_space, k_cls]);
+        let rp = m.aggregate(rp_ty, &[k11, k0]);
+
+        let raw_tbl = m.call(entry, mk_bind, vec![k217, rb_tbl, k_tbl, k1_i1]);
+        let h_tbl = m.call(entry, ann, vec![k216, raw_tbl, rp]);
+        let raw_mem = m.call(entry, mk_bind, vec![k217, rb_mem, k_mem, k1_i1]);
+        let h_mem = m.call(entry, ann, vec![k216, raw_mem, rp]);
+
+        let base = m.call(entry, read_fn, vec![k94, k0]);
+        let flag = m.cmp(entry, pred::NE, base, k0);
+        m.terminate(entry, Term::CondBr(flag, b_left, b_right));
+
+        let k544 = m.i32(544);
+        let k128 = m.i32(128);
+        let emit_tbl_load = |m: &mut Module, blk: usize, h: V, off_k: V| -> V {
+            let s = m.bin(blk, Bin::Add, base, off_k);
+            let r = m.bin(blk, Bin::LShr, s, k5);
+            let o = m.bin(blk, Bin::Shl, r, k2);
+            let ld = m.call(blk, load_fn, vec![k139, h, o, undef32, m1, k4]);
+            m.extract(blk, ld, 0)
+        };
+        // Sibling duplicate t252 + 544 -> must hoist to entry and merge to 1 load
+        let l_dup = emit_tbl_load(&mut m, b_left, h_tbl, k544);
+        let r_dup = emit_tbl_load(&mut m, b_right, h_tbl, k544);
+        // Single-branch t252 + 128 -> must NOT hoist
+        let l_one = emit_tbl_load(&mut m, b_left, h_tbl, k128);
+        // Sibling duplicate t254 (SLOT_MEMORY) + 544 -> must NOT hoist
+        let l_mem = emit_tbl_load(&mut m, b_left, h_mem, k544);
+        let r_mem = emit_tbl_load(&mut m, b_right, h_mem, k544);
+        m.terminate(b_left, Term::Br(b_join));
+        m.terminate(b_right, Term::Br(b_join));
+
+        let p_dup = m.phi(b_join, i32t);
+        m.set_phi(p_dup, vec![(l_dup, b_left), (r_dup, b_right)]);
+        let p_one = m.phi(b_join, i32t);
+        m.set_phi(p_one, vec![(l_one, b_left), (k0, b_right)]);
+        let p_mem = m.phi(b_join, i32t);
+        m.set_phi(p_mem, vec![(l_mem, b_left), (r_mem, b_right)]);
+        let a = m.bin(b_join, Bin::Add, p_dup, p_one);
+        let b = m.bin(b_join, Bin::Add, a, p_mem);
+        m.call(b_join, sink_fn, vec![b]);
+        m.terminate(b_join, Term::Ret);
+
+        assert!(m.hoist_duplicate_table_loads());
+        let effects = m.effects();
+        m.merge(REUSE | FIXED | FOLD | LOADS, &effects);
+        m.drop_dead_insts(&effects);
+
+        let count_loads = |blk: usize, h_match: V| -> usize {
+            m.blocks[blk]
+                .body
+                .iter()
+                .filter(|&&id| {
+                    matches!(&m.insts[id as usize].op, Op::Call(f, args)
+                        if V::Func(*f) == load_fn && args.get(1) == Some(&h_match))
+                })
+                .count()
+        };
+        let total_tbl = count_loads(entry, h_tbl) + count_loads(b_left, h_tbl) + count_loads(b_right, h_tbl);
+        assert_eq!(count_loads(entry, h_tbl), 1, "only duplicate t252+544 should hoist to entry");
+        assert_eq!(total_tbl, 2, "t252 loads must reduce from 3 (2 dup + 1 single) to 2");
+        assert_eq!(count_loads(entry, h_mem), 0, "t254 (SLOT_MEMORY) must never be hoisted");
+        assert_eq!(count_loads(b_left, h_mem) + count_loads(b_right, h_mem), 2);
     }
 
     #[test]
