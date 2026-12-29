@@ -49,6 +49,7 @@ pub use xbox_gpu::bvh;
 pub use xbox_gpu::cardmem;
 pub use xbox_gpu::cardzones;
 pub use xbox_gpu::char_graph;
+pub use xbox_gpu::dittosr;
 pub use xbox_gpu::dlss;
 pub use xbox_gpu::dlssfg;
 pub use xbox_gpu::ffx;

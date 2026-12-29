@@ -702,6 +702,7 @@ const CHOICES_UPSCALER: &[ChoiceMap] = &[
     ChoiceMap { value: "dlss", label: "NVIDIA DLSS (RTX GPUs)" },
     ChoiceMap { value: "fsr", label: "AMD FSR Upscaling (All GPUs)" },
     ChoiceMap { value: "xess", label: "Intel XeSS Upscaling (All GPUs — XMX / DP4a)" },
+    ChoiceMap { value: "dittosr", label: "DittoSR 0.7.1 (Lightweight Temporal — All GPUs)" },
     ChoiceMap { value: "off", label: "Off (Title Built-In Upscaler)" },
 ];
 
@@ -724,8 +725,8 @@ const CHOICES_FSR_VERSION: &[ChoiceMap] = &[
 const CHOICES_FRAME_GEN: &[ChoiceMap] = &[
     ChoiceMap { value: "off", label: "Off (Lowest Latency / Native VRR)" },
     ChoiceMap { value: "2x", label: "2x Frame Generation" },
-    ChoiceMap { value: "3x", label: "3x Multi-Frame Gen (RTX 50 / XeSS)" },
-    ChoiceMap { value: "4x", label: "4x Multi-Frame Gen (RTX 50 / XeSS)" },
+    ChoiceMap { value: "3x", label: "3x Multi-Frame Gen (RTX 50 / Intel Arc)" },
+    ChoiceMap { value: "4x", label: "4x Multi-Frame Gen (RTX 50 / Intel Arc)" },
 ];
 
 const CHOICES_FRAME_RATE: &[ChoiceMap] = &[
@@ -1187,12 +1188,12 @@ fn allowed_latency_items(caps: &safeguards::HardwareCaps) -> Vec<(String, String
 }
 
 fn allowed_fggen_items(caps: &safeguards::HardwareCaps) -> Vec<(String, String)> {
-    let mut out = vec![("auto".to_owned(), "Auto (Best for GPU)".to_owned())];
+    let mut out = vec![("auto".to_owned(), "Auto (FSR FG on AMD / DLSS-G on RTX)".to_owned())];
     if caps.is_nvidia_rtx {
         out.push(("dlss".to_owned(), "NVIDIA DLSS-G (RTX 40 / 50)".to_owned()));
     }
-    out.push(("fsr".to_owned(), "AMD FSR 3.1 FG (All GPUs)".to_owned()));
-    out.push(("xess".to_owned(), "Intel XeSS FG (runner\\bin\\xess)".to_owned()));
+    out.push(("fsr".to_owned(), "AMD FSR 3.1 FG (All Upscalers — Live F10)".to_owned()));
+    out.push(("xess".to_owned(), "Intel XeSS FG (All Upscalers — Restart)".to_owned()));
     out
 }
 
@@ -1542,7 +1543,7 @@ fn save_values_to_disk(
 
     let (settings_fg_gen, xess_fg_opt) = match vals.frame_generator.as_str() {
         "xess" => (
-            "fsr",
+            "default",
             match vals.frame_generation.as_str() {
                 "2x" => "2",
                 "3x" => "3",
@@ -1557,11 +1558,12 @@ fn save_values_to_disk(
 
     let settings_path = root.join("runner").join("data").join("7952987A").join("settings.ini");
     let settings_tpl = find_preset_file(root, recommended.filename_for_uma(hw.total_uma_mb));
-    let mut s_updates = vec![
+    let s_updates = vec![
         ("resolution", res_str),
         ("upscaler", vals.upscaler.as_str()),
         ("upscaler_mode", vals.upscaler_mode.as_str()),
         ("frame_generation", vals.frame_generation.as_str()),
+        ("frame_generator", settings_fg_gen),
         ("reflex", vals.low_latency.as_str()),
         ("frame_rate", vals.fps_cap.as_str()),
         ("motion_blur", vals.motion_blur.as_str()),
@@ -1571,9 +1573,6 @@ fn save_values_to_disk(
         ("global_illumination_quality", vals.gi.as_str()),
         ("antilag2", "off"),
     ];
-    if settings_fg_gen != "default" {
-        s_updates.push(("frame_generator", settings_fg_gen));
-    }
     upsert_ini_keys(&settings_path, settings_tpl.as_deref(), &s_updates)?;
 
     let opts_path = root.join("runner").join("options.ini");
@@ -1677,10 +1676,27 @@ fn load_or_init_from_disk(
         "vram_tier",
         safeguards::VramTier::detect(caps.is_uma, caps.dedicated_mb, caps.total_uma_mb).key(),
     );
-    let fg_gen_cur = if !matches!(ini_val(&opts, "xess_fg", "off").as_str(), "off" | "0" | "") {
-        "xess".to_owned()
+    let xess_fg_raw = ini_val(&opts, "xess_fg", "off");
+    let xess_fg_mult = match xess_fg_raw.trim().trim_end_matches(['x', 'X']) {
+        n @ ("2" | "3" | "4") => Some(n),
+        _ => None,
+    };
+    let raw_fg = ini_val(&settings, "frame_generation", "off");
+    let (fg_gen_cur, fg_cur) = if let Some(n) = xess_fg_mult {
+        let fg = if matches!(raw_fg.as_str(), "off" | "default" | "") {
+            format!("{n}x")
+        } else {
+            raw_fg
+        };
+        ("xess".to_owned(), fg)
     } else {
-        ini_val(&settings, "frame_generator", "auto")
+        let raw_gen = ini_val(&settings, "frame_generator", "auto");
+        let fg_gen = if matches!(raw_gen.as_str(), "default" | "") {
+            "auto".to_owned()
+        } else {
+            raw_gen
+        };
+        (fg_gen, raw_fg)
     };
     let card_mode = match (
         ini_val(&opts, "uma_mode", "default").as_str(),
@@ -1703,7 +1719,7 @@ fn load_or_init_from_disk(
         upscaler: ini_val(&settings, "upscaler", "fsr"),
         upscaler_mode: ini_val(&settings, "upscaler_mode", "quality"),
         fsr_version: ini_val(&opts, "fsr_version", "default"),
-        frame_generation: ini_val(&settings, "frame_generation", "off"),
+        frame_generation: fg_cur,
         frame_generator: fg_gen_cur,
         low_latency: ini_val(&settings, "reflex", "off"),
         fps_cap: ini_val(&settings, "frame_rate", "60"),
@@ -1876,7 +1892,14 @@ fn apply_field_change(v: &mut FormValues, id: i32, val: String) {
         ID_CB_UPMODE => v.upscaler_mode = val,
         ID_CB_FSRVER => v.fsr_version = val,
         ID_CB_FG => v.frame_generation = val,
-        ID_CB_FGGEN => v.frame_generator = val,
+        ID_CB_FGGEN => {
+            if matches!(val.as_str(), "xess" | "fsr" | "dlss")
+                && v.frame_generation.eq_ignore_ascii_case("off")
+            {
+                v.frame_generation = "2x".to_owned();
+            }
+            v.frame_generator = val;
+        }
         ID_CB_LATENCY => v.low_latency = val,
         ID_CB_FPS => v.fps_cap = val,
         ID_CB_MBLUR => v.motion_blur = val,
@@ -2980,5 +3003,79 @@ mod tests {
 
         current.texture_filtering = committed.texture_filtering.clone();
         assert_eq!(compute_dirty_mask(&committed, &current), 0);
+    }
+
+    #[test]
+    fn dittosr_and_xess_fg_switching_round_trip() {
+        let hw = test_hw_amd_uma();
+        let caps = caps_from_hw(&hw);
+        let up_items = allowed_upscaler_items(&caps);
+        assert!(up_items.iter().any(|(v, l)| v == "dittosr" && l.contains("DittoSR 0.7.1")));
+        assert!(safeguards::fg_supported(&caps, "dittosr"));
+        assert!(safeguards::fg_supported(&caps, "xess"));
+
+        let mut vals = preset_defaults_for(
+            &hw,
+            &caps,
+            safeguards::RamTier::Gb32Plus,
+            safeguards::VramTier::UmaAuto,
+            "2560x1440",
+            false,
+            false,
+            String::new(),
+        );
+        vals.upscaler = "dittosr".to_owned();
+        vals.frame_generation = "off".to_owned();
+        apply_field_change(&mut vals, ID_CB_FGGEN, "xess".to_owned());
+        assert_eq!(vals.frame_generator, "xess");
+        assert_eq!(vals.frame_generation, "2x");
+
+        let tmp = env::temp_dir().join(format!("emu-xbox-gamesetup-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("runner").join("data").join("7952987A")).unwrap();
+
+        save_values_to_disk(&tmp, &hw, PresetId::UmaAuto, &vals).unwrap();
+        let opts1 = parse_ini(&tmp.join("runner").join("options.ini"));
+        let set1 = parse_ini(&tmp.join("runner").join("data").join("7952987A").join("settings.ini"));
+        assert_eq!(opts1.get("xess_fg").map(String::as_str), Some("2"));
+        assert_eq!(set1.get("frame_generator").map(String::as_str), Some("default"));
+        assert_eq!(set1.get("upscaler").map(String::as_str), Some("dittosr"));
+
+        // Verify xess_fg=2 with frame_generation=off still reloads as xess + 2x.
+        upsert_ini_keys(
+            &tmp.join("runner").join("data").join("7952987A").join("settings.ini"),
+            None,
+            &[("frame_generation", "off")],
+        )
+        .unwrap();
+        let (reloaded, _, _) = load_or_init_from_disk(&tmp, &hw, PresetId::UmaAuto);
+        assert_eq!(reloaded.upscaler, "dittosr");
+        assert_eq!(reloaded.frame_generator, "xess");
+        assert_eq!(reloaded.frame_generation, "2x");
+
+        // Switch to FSR FG and verify persistence.
+        let mut fsr_vals = reloaded;
+        apply_field_change(&mut fsr_vals, ID_CB_FGGEN, "fsr".to_owned());
+        save_values_to_disk(&tmp, &hw, PresetId::UmaAuto, &fsr_vals).unwrap();
+        let opts2 = parse_ini(&tmp.join("runner").join("options.ini"));
+        let set2 = parse_ini(&tmp.join("runner").join("data").join("7952987A").join("settings.ini"));
+        assert_eq!(opts2.get("xess_fg").map(String::as_str), Some("off"));
+        assert_eq!(set2.get("frame_generator").map(String::as_str), Some("fsr"));
+        let (reloaded2, _, _) = load_or_init_from_disk(&tmp, &hw, PresetId::UmaAuto);
+        assert_eq!(reloaded2.frame_generator, "fsr");
+        assert_eq!(reloaded2.frame_generation, "2x");
+
+        // Switch back to Auto and verify stale frame_generator is cleared to default.
+        let mut auto_vals = reloaded2;
+        apply_field_change(&mut auto_vals, ID_CB_FGGEN, "auto".to_owned());
+        save_values_to_disk(&tmp, &hw, PresetId::UmaAuto, &auto_vals).unwrap();
+        let opts3 = parse_ini(&tmp.join("runner").join("options.ini"));
+        let set3 = parse_ini(&tmp.join("runner").join("data").join("7952987A").join("settings.ini"));
+        assert_eq!(opts3.get("xess_fg").map(String::as_str), Some("off"));
+        assert_eq!(set3.get("frame_generator").map(String::as_str), Some("default"));
+        let (reloaded3, _, _) = load_or_init_from_disk(&tmp, &hw, PresetId::UmaAuto);
+        assert_eq!(reloaded3.frame_generator, "auto");
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

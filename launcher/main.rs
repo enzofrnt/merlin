@@ -436,6 +436,10 @@ fn run() -> Result<(i32, String), String> {
     if xess_dir.is_dir() {
         cmd.env("XBOX_XESS_PATH", xess_dir);
     }
+    let dittosr_dir = bin_dir.join("dittosr");
+    if dittosr_dir.is_dir() {
+        cmd.env("XBOX_DITTOSR_PATH", dittosr_dir);
+    }
     cmd.env("XBOX_DISPLAY_MODE", "borderless");
     cmd.env("XBOX_BORDERLESS_EXACT", "1");
     cmd.env("XBOX_PACK_COPIES", "1");

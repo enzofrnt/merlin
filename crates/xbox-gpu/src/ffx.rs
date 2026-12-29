@@ -296,7 +296,13 @@ fn export(module: usize, name: &std::ffi::CStr) -> Result<usize, String> {
 /// The versions the runtime offers on the host device for an effect,
 /// newest first as the runtime lists them: (id, name).
 pub fn versions(create_desc_type: u64) -> Vec<(u64, String)> {
-    let (Some(api), Some(host)) = (api(), crate::host::host()) else { return Vec::new() };
+    let Some(api) = api() else { return Vec::new() };
+    versions_on(api, create_desc_type)
+}
+
+/// As [`versions`], queried through an explicit FidelityFX [`Api`] instance.
+pub(crate) fn versions_on(api: &Api, create_desc_type: u64) -> Vec<(u64, String)> {
+    let Some(host) = crate::host::host() else { return Vec::new() };
     let mut count = 0u64;
     let mut q = GetVersions {
         header: Header::new(QUERY_GET_VERSIONS),
@@ -336,6 +342,11 @@ pub fn versions(create_desc_type: u64) -> Vec<(u64, String)> {
 /// The version a made context runs, as the runtime names it.
 pub fn provider(context: &mut Context) -> Option<String> {
     let api = api()?;
+    provider_on(api, context)
+}
+
+/// As [`provider`], queried through an explicit FidelityFX [`Api`] instance.
+pub(crate) fn provider_on(api: &Api, context: &mut Context) -> Option<String> {
     let mut q = ProviderVersion { header: Header::new(QUERY_GET_PROVIDER_VERSION), id: 0, name: std::ptr::null() };
     // SAFETY: a context the runtime made; it writes the name's pointer.
     if unsafe { (api.query)(context, &mut q.header) } != OK || q.name.is_null() {
@@ -343,6 +354,37 @@ pub fn provider(context: &mut Context) -> Option<String> {
     }
     // SAFETY: a terminated string the runtime keeps.
     Some(unsafe { std::ffi::CStr::from_ptr(q.name.cast()) }.to_string_lossy().into_owned())
+}
+
+/// Loads the five FidelityFX API entry points from the DLL at `path` into
+/// an isolated [`Api`] value (without touching the global AMD runtime).
+pub(crate) fn load_api(path: &str) -> Result<Api, String> {
+    use windows_sys::Win32::System::LibraryLoader::{LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
+    let w = wide(path);
+    // SAFETY: a terminated path. The altered search finds any companion
+    // libraries beside the loaded DLL.
+    let module = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
+    if module.is_null() {
+        return Err(format!("no FidelityFX library at {path}"));
+    }
+    let module = module as usize;
+    let (create, destroy, configure, query, dispatch) = (
+        export(module, c"ffxCreateContext")?,
+        export(module, c"ffxDestroyContext")?,
+        export(module, c"ffxConfigure")?,
+        export(module, c"ffxQuery")?,
+        export(module, c"ffxDispatch")?,
+    );
+    // SAFETY: the library's exports, of these signatures (`ffx_api.h`).
+    Ok(unsafe {
+        Api {
+            create: std::mem::transmute::<usize, Create>(create),
+            destroy: std::mem::transmute::<usize, Destroy>(destroy),
+            configure: std::mem::transmute::<usize, Configure>(configure),
+            query: std::mem::transmute::<usize, Query>(query),
+            dispatch: std::mem::transmute::<usize, Dispatch>(dispatch),
+        }
+    })
 }
 
 /// Loads the runtime from `XBOX_FSR_PATH` once the host device is made.
@@ -384,7 +426,6 @@ fn find_fsr4_int8_folder(base_fsr: &str) -> Option<String> {
 }
 
 fn load() -> Result<String, String> {
-    use windows_sys::Win32::System::LibraryLoader::{LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
     crate::host::host().ok_or("no host D3D12 device")?;
     let base_folder = std::env::var("XBOX_FSR_PATH")
         .ok()
@@ -407,31 +448,7 @@ fn load() -> Result<String, String> {
     };
     IS_INT8.store(int8, Relaxed);
     let path = format!(r"{}\amd_fidelityfx_loader_dx12.dll", folder.trim_end_matches(['\\', '/']));
-    let w = wide(&path);
-    // SAFETY: a terminated path. The altered search finds the effect
-    // libraries the loader loads from its own folder.
-    let module = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
-    if module.is_null() {
-        return Err(format!("no FidelityFX loader at {path}"));
-    }
-    let module = module as usize;
-    let (create, destroy, configure, query, dispatch) = (
-        export(module, c"ffxCreateContext")?,
-        export(module, c"ffxDestroyContext")?,
-        export(module, c"ffxConfigure")?,
-        export(module, c"ffxQuery")?,
-        export(module, c"ffxDispatch")?,
-    );
-    // SAFETY: the loader's exports, of these signatures (`ffx_api.h`).
-    let api = unsafe {
-        Api {
-            create: std::mem::transmute::<usize, Create>(create),
-            destroy: std::mem::transmute::<usize, Destroy>(destroy),
-            configure: std::mem::transmute::<usize, Configure>(configure),
-            query: std::mem::transmute::<usize, Query>(query),
-            dispatch: std::mem::transmute::<usize, Dispatch>(dispatch),
-        }
-    };
+    let api = load_api(&path)?;
     let _ = API.set(api);
     let names = |kind| {
         let v: Vec<String> = versions(kind).into_iter().map(|(_, name)| name).collect();

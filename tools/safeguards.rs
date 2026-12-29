@@ -439,9 +439,9 @@ pub fn derive_plan(
 /// Allowed upscaler options for the detected GPU.
 pub fn allowed_upscalers(caps: &HardwareCaps) -> &'static [&'static str] {
     if caps.is_nvidia_rtx {
-        &["dlss", "fsr", "xess", "off"]
+        &["dlss", "fsr", "xess", "dittosr", "off"]
     } else {
-        &["fsr", "xess", "off"]
+        &["fsr", "xess", "dittosr", "off"]
     }
 }
 
@@ -464,7 +464,7 @@ pub fn fg_supported(caps: &HardwareCaps, upscaler: &str) -> bool {
     }
     match up.as_str() {
         "dlss" => caps.is_nvidia_rtx,
-        "xess" | "fsr" | "default" => true,
+        "xess" | "fsr" | "dittosr" | "default" => true,
         _ => false,
     }
 }
@@ -753,10 +753,13 @@ mod tests {
             ..Default::default()
         };
         assert!(!allowed_upscalers(&amd_rdna4).contains(&"dlss"));
+        assert!(allowed_upscalers(&amd_rdna4).contains(&"dittosr"));
         assert!(!reflex_supported(&amd_rdna4));
         assert!(antilag2_supported(&amd_rdna4));
         assert!(allowed_fsr_versions(&amd_rdna4).contains(&"default"));
         assert!(fg_supported(&amd_rdna4, "fsr"));
+        assert!(fg_supported(&amd_rdna4, "dittosr"));
+        assert!(fg_supported(&amd_rdna4, "xess"));
         assert!(!fg_supported(&amd_rdna4, "off"));
     }
 

@@ -142,13 +142,21 @@ fn session_id(t: u32) -> u32 {
 /// Frame generation now: frames shown for each of the title's (0: off), its name, whether it is
 /// AMD's, and whether Streamline presents the generated frames.
 pub(super) fn generation() -> (u32, &'static str, bool, bool) {
+    if let Some((_, mult)) = crate::xefg::status()
+        && mult > 1
+    {
+        return (mult, "XeSS FG", false, true);
+    }
     match crate::dlssfg::running() {
-        Some(g) => (
-            crate::dlssfg::generated_each() + 1,
-            g.name(),
-            matches!(g, crate::dlssfg::Generator::Fsr),
-            false,
-        ),
+        Some(g) => {
+            let each = crate::dlssfg::generated_each();
+            if each == 0 {
+                return (0, "", false, false);
+            }
+            let is_fsr = matches!(g, crate::dlssfg::Generator::Fsr);
+            let proxy = is_fsr && crate::fsrfg::proxy();
+            (each + 1, g.name(), is_fsr, proxy)
+        }
         None => (0, "", false, false),
     }
 }
@@ -650,6 +658,35 @@ mod sampler {
         }
     }
 
+    fn ditto(version: Option<String>) -> String {
+        let Some(v) = version else { return "DittoSR".to_owned() };
+        let cleaned = crate::dittosr::clean_version(&v);
+        if cleaned.is_empty() {
+            "DittoSR".to_owned()
+        } else {
+            format!("DittoSR {cleaned}")
+        }
+    }
+
+    fn displayed_fps(
+        present_rate: f64,
+        xefg_mult: u32,
+        dlssfg_each: u32,
+        amd_proxy: bool,
+    ) -> Option<f64> {
+        if xefg_mult > 1 {
+            Some(present_rate * f64::from(xefg_mult))
+        } else if dlssfg_each > 0 {
+            Some(if amd_proxy {
+                present_rate * f64::from(dlssfg_each + 1)
+            } else {
+                present_rate
+            })
+        } else {
+            None
+        }
+    }
+
     const MODES: [(f64, &str); 6] = [
         (1.0, "menu.choice.native"),
         (0.77, "menu.choice.ultra_quality"),
@@ -753,16 +790,13 @@ mod sampler {
     impl MediumWorker {
         fn panel(&mut self, now: Instant) -> Panel {
             let each = crate::dlssfg::generated_each();
+            let xefg_mult = crate::xefg::status().map_or(0, |(_, mult)| mult);
             let shown = match (self.presents.front(), self.presents.back()) {
-                (Some(&(t0, c0)), Some(&(t1, c1))) if each > 0 && t1 > t0 => {
+                (Some(&(t0, c0)), Some(&(t1, c1))) if t1 > t0 => {
                     let rate = (c1 - c0) as f64 / t1.duration_since(t0).as_secs_f64();
                     let amd_proxy = crate::fsrfg::proxy()
                         && crate::dlssfg::running() == Some(crate::dlssfg::Generator::Fsr);
-                    Some(if amd_proxy {
-                        rate * f64::from(each + 1)
-                    } else {
-                        rate
-                    })
+                    displayed_fps(rate, xefg_mult, each, amd_proxy)
                 }
                 _ => None,
             };
@@ -936,6 +970,7 @@ mod sampler {
                 crate::dlss::FSR => fsr(crate::fsr::version()),
                 crate::dlss::DLSS => "DLSS".to_owned(),
                 crate::dlss::XESS => xess(crate::xess::version()),
+                crate::dlss::DITTO => ditto(crate::dittosr::version()),
                 _ => xbox_core::i18n::text("perf.title_own").to_owned(),
             };
             let told = crate::dlss::told();
@@ -1015,7 +1050,7 @@ mod sampler {
 
     #[cfg(test)]
     mod tests {
-        use super::{bare, fsr, mode_key, xess};
+        use super::{bare, displayed_fps, ditto, fsr, mode_key, xess};
 
         #[test]
         fn names_lose_marks_clock_cores_and_graphics() {
@@ -1036,6 +1071,22 @@ mod sampler {
         fn xess_names_its_major_version() {
             assert_eq!(xess(Some("3.0.2".into())), "XeSS 3 (3.0.2)");
             assert_eq!(xess(None), "XeSS");
+        }
+
+        #[test]
+        fn ditto_formats_concise_hud_name() {
+            assert_eq!(ditto(Some("DittoSR (FSR 3.1.5 API) 0.7.1".into())), "DittoSR 0.7.1");
+            assert_eq!(ditto(Some("0.7.1".into())), "DittoSR 0.7.1");
+            assert_eq!(ditto(None), "DittoSR");
+        }
+
+        #[test]
+        fn displayed_fps_accounts_for_xefg_and_dlssfg_modes() {
+            assert_eq!(displayed_fps(23.3, 0, 0, false), None);
+            assert_eq!(displayed_fps(23.3, 2, 0, false), Some(46.6));
+            assert_eq!(displayed_fps(20.0, 3, 0, false), Some(60.0));
+            assert_eq!(displayed_fps(46.0, 0, 1, false), Some(46.0));
+            assert_eq!(displayed_fps(23.0, 0, 1, true), Some(46.0));
         }
 
         #[test]

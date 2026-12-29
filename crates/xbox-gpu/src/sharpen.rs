@@ -627,6 +627,7 @@ pub fn status() -> String {
         }
         crate::dlss::DLSS | crate::dlss::XESS => xbox_core::i18n::text("status.sharpen_nis").to_owned(),
         crate::dlss::FSR => xbox_core::i18n::text("status.sharpen_fsr").to_owned(),
+        crate::dlss::DITTO => "DittoSR's own sharpening (CAS/RCAS).".to_owned(),
         _ => xbox_core::i18n::text("status.sharpen_title_unsupported").to_owned(),
     }
 }

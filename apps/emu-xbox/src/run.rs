@@ -557,6 +557,7 @@ fn dlss(hash: &str, image: &xbox_loader::LoadedImage) -> Result<()> {
         (dlss::DLSS, "DLSS", dlss::prepare()),
         (dlss::FSR, "FSR", xbox_hle::fsr::prepare()),
         (dlss::XESS, "XeSS", xbox_hle::xess::prepare()),
+        (dlss::DITTO, "DittoSR", xbox_hle::dittosr::prepare()),
     ] {
         match prepared {
             Ok(line) => {
@@ -570,7 +571,7 @@ fn dlss(hash: &str, image: &xbox_loader::LoadedImage) -> Result<()> {
         }
     }
     if !ready {
-        not_used("none of DLSS, FSR or XeSS is there");
+        not_used("none of DLSS, FSR, XeSS or DittoSR is there");
         return Ok(());
     }
     // The imports first: only the FidelityFX path calls them, and it is not
