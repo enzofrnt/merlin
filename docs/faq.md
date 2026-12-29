@@ -4,8 +4,8 @@ Answers to the most common questions from Reddit and GitHub Issues.
 
 ---
 
-### 1. Why is `xbox`'s RAM usage (~10 GB) and FPS so much better than earlier builds? How does it handle UMA?
-Console titles expect a 16 GB **Unified Memory Architecture (UMA)** where CPU and GPU share the same physical RAM. Earlier layers spent heavy CPU/PCIe time comparing, guarding, and mirroring memory pages every frame. `xbox` avoids that overhead in four ways:
+### 1. Why is MERLIN's RAM usage (~10 GB) and FPS so much better than earlier builds? How does it handle UMA?
+Console titles expect a 16 GB **Unified Memory Architecture (UMA)** where CPU and GPU share the same physical RAM. Earlier layers spent heavy CPU/PCIe time comparing, guarding, and mirroring memory pages every frame. MERLIN avoids that overhead in four ways:
 1. **Direct Graphics Heap Feed (`heapfeed.rs`):** Feeds the title's graphics heap (`0x10340000+0xae00000`) into a single GPU buffer over the async copy queue at title announcements — no page guards, no byte-by-byte CPU diffing, and no readbacks.
 2. **D3D12 Tiled / Reserved Resources (`sparse.rs`):** Ray-tracing acceleration structures (BVH), triangle position pools, and streamed geometry use hardware tiled resources (`Tier 2+`), mapping physical VRAM tiles only where used.
 3. **Pooled Placed Textures (`texheap.rs`):** Cuts textures from 64 MB `D3D12MemAlloc` heaps within your GPU's VRAM budget.
@@ -31,14 +31,14 @@ Console titles expect a 16 GB **Unified Memory Architecture (UMA)** where CPU an
 ### 4. I don't see `series-s.cmd`, `series-x.cmd`, or `configure.cmd`!
 Two possibilities:
 1. **Windows hides file extensions by default:** Look for files simply named **`configure`**, **`series-s`**, and **`series-x`** (with gear/command icons) in your `MERLIN\` folder.
-2. **You downloaded only the GitHub source ZIP or standalone `merlin.exe`:** GitHub only hosts the open-source `xbox` code and `merlin.exe` binary. You must extract the base MERLIN runtime folder first (which contains `configure`, `series-s`, `series-x`, `bin\dlss`, `bin\fsr`, and `bin\shader-replace`), then place the Enhanced `merlin.exe` inside **`MERLIN\bin\`**.
+2. **You downloaded only the GitHub source ZIP or standalone `merlin.exe`:** GitHub only hosts the open-source MERLIN code and `merlin.exe` binary. You must extract the base MERLIN runtime folder first (which contains `configure`, `series-s`, `series-x`, `bin\dlss`, `bin\fsr`, and `bin\shader-replace`), then place the Enhanced `merlin.exe` inside **`MERLIN\bin\`**.
 
 ---
 
 ### 5. Do I still need NVIDIA Profile Inspector? Why did Profile Inspector not stop my crashes?
 - **With Enhanced `merlin.exe`:** **No** — just run `& "C:\path\to\MERLIN\bin\merlin.exe" nv-profile --mb 2048` (or `1024` on 8 GB GPUs) once from an **Administrator PowerShell**.
 - **Manual NVIDIA Profile Inspector steps (if using stock `merlin.exe`):**
-  1. Open `nvidiaProfileInspector.exe`, click **Create new profile** (sun/star icon), name it `xbox`.
+  1. Open `nvidiaProfileInspector.exe`, click **Create new profile** (sun/star icon), name it `MERLIN`.
   2. Enable the **Show unknown settings** filter icon (top bar) so hidden driver hex keys appear.
   3. Find **`0x001ABC0F`** and set it to **`0x80000000`** (2 GB, for 12 GB+ GPUs) or **`0x40000000`** (1 GB, for 8–10 GB GPUs).
   5. Click **Apply changes** (top right).
@@ -62,7 +62,7 @@ Two possibilities:
 
 ---
 
-### 8. Is FitGirl's repack the same as the raw/CyberLeek files? Does `xbox` work with both?
+### 8. Is FitGirl's repack the same as the raw/CyberLeek files? Does MERLIN work with both?
 Yes — once unpacked, both contain the same Xbox Series `game_scarlett_master.exe` (`b99f876b...`) and `.rpf` files. Just make sure `<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf` (`34,411,776` bytes) is present and intact (if you paused/resumed your torrent, run a **Force Recheck** in qBittorrent).
 
 ---

@@ -4,7 +4,7 @@
 
 ## 1. Mouse & Keyboard (`MERLIN_CONTROLS=auto|mnk|pad`)
 
-Stock `xbox` only supported keyboard-as-gamepad buttons with no mouse input. Our **Enhanced Fork (v2+)** adds Raw Input (`WM_INPUT`) mouse camera look, mouse triggers, scroll-wheel cycling, PC keyboard key-cap prompts, and customizable `controls.ini` keybinds.
+Stock `merlin` only supported keyboard-as-gamepad buttons with no mouse input. Our **Enhanced Fork (v2+)** adds Raw Input (`WM_INPUT`) mouse camera look, mouse triggers, scroll-wheel cycling, PC keyboard key-cap prompts, and customizable `controls.ini` keybinds.
 
 ### Capturing & Releasing the Mouse
 - In `auto`, an active physical controller takes priority. Keyboard/mouse mapping returns after the last active pad has been idle for 300 ms, or immediately when it disconnects. `mnk` keeps the configured bindings available regardless of past controller input.
@@ -91,14 +91,14 @@ Enhanced `merlin.exe` includes **native HID support** over **both USB and Blueto
 1. **Close DS4Windows and Steam completely** before launching! Both tools intercept or create virtual Xbox controllers that conflict with native HID polling.
 2. Connect your DualSense or DualShock 4 via USB or Bluetooth and launch `series-s.cmd` or `series-x.cmd`.
 3. **PlayStation Prompts** (`Cross`, `Circle`, `Square`, `Triangle`, `L1`–`R2`, `Touchpad`) activate **automatically** when `MERLIN_PROMPTS=auto` detects a PlayStation controller.
-4. **Full PS5 DualSense Features** activate **automatically** whenever a PlayStation pad is connected — including pads woken from sleep or plugged in **after** `xbox` starts (build `1.0.2.1`; Xbox controllers keep stock Xbox rumble and trigger behavior while no PlayStation pad is connected, and with `MERLIN_CONTROLS=auto`, `MERLIN_PROMPTS=auto` switches to PlayStation prompts once the pad is used):
+4. **Full PS5 DualSense Features** activate **automatically** whenever a PlayStation pad is connected — including pads woken from sleep or plugged in **after** `merlin` starts (build `1.0.2.1`; Xbox controllers keep stock Xbox rumble and trigger behavior while no PlayStation pad is connected, and with `MERLIN_CONTROLS=auto`, `MERLIN_PROMPTS=auto` switches to PlayStation prompts once the pad is used):
    - **Adaptive Triggers** (`MERLIN_DS_TRIGGERS=1`, default auto): byte-accurate PS5 trigger effects (`Weapon`, `Feedback`, `MultiFeedback`, `Slope`, `Vibration`, `MultiVibration`) on L2 & R2 over USB and Bluetooth. Active triggers are automatically released (`0x05`) and rumble motors stopped when the game exits so triggers do not stay stiff.
    - **Full press at 95%**: 95% of a DualSense trigger's travel reads as fully pressed, with or without adaptive triggers. The Xbox build expects a full pull in places, and DualSense triggers often stop a few percent short of their end (wear, unit variation, or an adaptive-trigger effect's resistance).
    - **R2 Vehicle Throttle Notch** & **PS5 Rumble Curve**: authentic PS5 70% R2 car throttle bump and PS5 dual-motor rumble split.
    - **Dynamic Light Bar**: follows the title's live PS5 light bar effects (e.g. flashing red/blue police lights) unless overridden via `MERLIN_DS_LIGHTBAR`.
    - **USB Audio Haptics (`PadHaptics`)** (`MERLIN_DS_HAPTICS=1`, default auto): streams the title's `PadHaptics` submix to channels 3–4 (the actuators) of the 4-channel USB DualSense audio endpoint when connected over USB. Channels 1–2 are zeroed, so the **DualSense built-in speaker stays silent**.
    - **Capacitive Touchpad** (`MERLIN_DS_TOUCHPAD`, default `auto`/`on`, USB and Bluetooth): on the world map (build `1.0.2.1`), **1-finger drag** pans the map and **2-finger pinch** zooms smoothly around the center reticle; during gameplay, deliberate **4-direction 1-finger swipes** emit D-pad taps (up/down/left/right) with deadzone and duration filtering to ignore accidental thumb brushes. Set `MERLIN_DS_TOUCHPAD=map` for map pan/pinch only, `split` to also split right-half clicks to `Menu` (left half stays `View`), or `0`/`off` to disable capacitive gestures (physical click stays `View`).
-   - **Not with `SDL3.dll`:** the trigger effects and the light bar are sent by xbox's own HID reader, which only runs while pads are read through XInput. If `SDL3.dll` is in `MERLIN\bin\` (or in the folder `MERLIN_SDL_PATH` names) and starts, SDL becomes the pad source and reads the gamepads it recognizes, a DualSense included, and xbox's HID reader is not started, so the triggers and light bar get nothing from the game. `play.log` tells which path is active: `host pads: from SDL <version> (<path>)` means SDL, while `PlayStation pad connected` and `PlayStation pad active: ...` mean the HID reader. To get them, remove or rename `SDL3.dll`, or point `$env:MERLIN_SDL_PATH` in `launch.ps1` at an empty folder. See #1083 for reading PlayStation pads over HID even with SDL present.
+   - **Not with `SDL3.dll`:** the trigger effects and the light bar are sent by MERLIN's own HID reader, which only runs while pads are read through XInput. If `SDL3.dll` is in `MERLIN\bin\` (or in the folder `MERLIN_SDL_PATH` names) and starts, SDL becomes the pad source and reads the gamepads it recognizes, a DualSense included, and MERLIN's HID reader is not started, so the triggers and light bar get nothing from the game. `play.log` tells which path is active: `host pads: from SDL <version> (<path>)` means SDL, while `PlayStation pad connected` and `PlayStation pad active: ...` mean the HID reader. To get them, remove or rename `SDL3.dll`, or point `$env:MERLIN_SDL_PATH` in `launch.ps1` at an empty folder. See #1083 for reading PlayStation pads over HID even with SDL present.
 5. **Optional Customization** (live in **`F10 → Controls → Pad`**, or via `MERLIN\bin\launch.ps1`):
    - **DualSense trigger intensity** (`MERLIN_DS_TRIGGER_STRENGTH`): scale adaptive trigger strength live between `Strong` (default), `Medium`, `Weak`, or `Off`
    - **DualSense light bar** (`MERLIN_DS_LIGHTBAR`): switch live between `Dynamic (game)`, `Off`, `Blue`, `Red`, `Amber`, `Magenta`, `White` (or set any `#RRGGBB` hex color in env)
@@ -114,7 +114,7 @@ Without extra files, `merlin.exe` reads pads through **XInput**, which only sees
 
 `merlin.exe` can read those through **SDL3**'s gamepad API. It loads `SDL3.dll` at startup if the file is there; the package does not ship it.
 
-1. Download the official Windows build from the [SDL releases](https://github.com/libsdl-org/SDL/releases): `SDL3-<version>-win32-x64.zip` (xbox is built against SDL 3.4's headers; take a 3.4.x or newer release).
+1. Download the official Windows build from the [SDL releases](https://github.com/libsdl-org/SDL/releases): `SDL3-<version>-win32-x64.zip` (MERLIN is built against SDL 3.4's headers; take a 3.4.x or newer release).
 2. Extract **`SDL3.dll`** only, into **`MERLIN\bin\`** (next to `merlin.exe`). To keep it somewhere else, set `$env:MERLIN_SDL_PATH` in `MERLIN\bin\launch.ps1` to that folder.
 3. Start the game as usual. `MERLIN\logs\play.log` says which reader is in use:
    - without the DLL: `host pads: from XInput, and DualShock 4 / DualSense over HID: SDL3.dll not loaded from …` (with `MERLIN_DUALSENSE=0`: `host pads: from XInput only …`)
@@ -139,7 +139,7 @@ $env:SDL_GAMECONTROLLERCONFIG = "0500b7e67e0500000920000000006803,Nintendo Switc
 - The mapping is SDL's own default for this pad with only `a`/`b` and `x`/`y` exchanged; `` `n `` separates the two lines.
 - Other pads have their own GUID (the first field). Take that pad's default SDL mapping and swap the same four entries.
 - Remove the line to go back to positional buttons. It is read only at startup.
-- Updating xbox replaces `launch.ps1`, so add the line again after an update.
+- Updating MERLIN replaces `launch.ps1`, so add the line again after an update.
 
 ---
 
@@ -148,5 +148,5 @@ Enhanced `merlin.exe` loads `.dll` and `.asi` mods natively at startup — no `x
 
 1. Create a **`mods`** folder inside your `MERLIN\` folder (`MERLIN\mods\`).
 2. Drop your trainer `.dll` or `.asi` (e.g., `example.dll`) into `MERLIN\mods\`.
-   - **ViceHook plugins:** a mods folder with `ViceHook.dll` in it is a ViceHook plugin folder. ViceHook loads **every** `.asi` beside it itself (its plugins, such as ViceMenu or Kerosene), from a copy in `%TEMP%` so that Insert can reload them. ViceHook hooks `GetModuleFileName` so that each copy still reports its path in the mods folder, and a plugin finds the files beside its `.asi` there. If that hook cannot be enabled, ViceHook loads the plugins in place instead. So once ViceHook has loaded, xbox leaves those `.asi` files to it instead of loading them a second time. If `ViceHook.dll` fails to load, xbox loads them itself, as without ViceHook. To have a standalone `.asi` trainer loaded by xbox alone, put it in another mods folder, such as `%LOCALAPPDATA%\xbox\mods`.
+   - **ViceHook plugins:** a mods folder with `ViceHook.dll` in it is a ViceHook plugin folder. ViceHook loads **every** `.asi` beside it itself (its plugins, such as ViceMenu or Kerosene), from a copy in `%TEMP%` so that Insert can reload them. ViceHook hooks `GetModuleFileName` so that each copy still reports its path in the mods folder, and a plugin finds the files beside its `.asi` there. If that hook cannot be enabled, ViceHook loads the plugins in place instead. So once ViceHook has loaded, MERLIN leaves those `.asi` files to it instead of loading them a second time. If `ViceHook.dll` fails to load, MERLIN loads them itself, as without ViceHook. To have a standalone `.asi` trainer loaded by MERLIN alone, put it in another mods folder, such as `%LOCALAPPDATA%\merlin\mods`.
 4. Set `$env:MERLIN_NO_MODS = '1'` if you want to temporarily boot with all mods disabled.
