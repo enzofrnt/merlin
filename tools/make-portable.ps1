@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    Assembles a clean, self-contained EMU-XBOX portable folder from a source build,
+    Assembles a clean, self-contained MERLIN portable folder from a source build,
     matching the exact layout and first-run auto-configuration experience of the
     official portable ZIP (excluding the installer-only golden save).
 
 .EXAMPLE
     .\tools\make-portable.ps1
-    .\tools\make-portable.ps1 -OutDir ..\dist\EMU-XBOX-source-portable -SkipBuild
+    .\tools\make-portable.ps1 -OutDir ..\dist\MERLIN-source-portable -SkipBuild
 #>
 param(
     [string]$OutDir = "",
@@ -18,7 +18,7 @@ $ErrorActionPreference = "Stop"
 $RepoDir = Split-Path -Parent $PSScriptRoot
 $WorkspaceRoot = Split-Path -Parent $RepoDir
 if ([string]::IsNullOrWhiteSpace($OutDir)) {
-    $OutDir = Join-Path $WorkspaceRoot "dist\EMU-XBOX-source-portable"
+    $OutDir = Join-Path $WorkspaceRoot "dist\MERLIN-source-portable"
 }
 if ([string]::IsNullOrWhiteSpace($RuntimeBinDir)) {
     $candidate = Join-Path $WorkspaceRoot "installed\runner\bin"
@@ -30,7 +30,7 @@ Push-Location $RepoDir
 try {
     $ver = (git describe --tags --always --dirty).Trim()
     if (-not $SkipBuild) {
-        cargo build --offline --locked --release -p emu-xbox
+        cargo build --offline --locked --release -p merlin
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
         $toolsOut = Join-Path $RepoDir "target\tools"
         New-Item -ItemType Directory -Path $toolsOut -Force | Out-Null
@@ -65,7 +65,7 @@ try {
     if ($RuntimeBinDir -and (Test-Path $RuntimeBinDir)) {
         Copy-Item (Join-Path $RuntimeBinDir "*") $bin -Recurse -Force
     }
-    Copy-Item (Join-Path $RepoDir "target\release\emu-xbox.exe") (Join-Path $bin "emu-xbox.exe") -Force
+    Copy-Item (Join-Path $RepoDir "target\release\merlin.exe") (Join-Path $bin "merlin.exe") -Force
     $srDst = Join-Path $bin "shader-replace"
     New-Item -ItemType Directory -Path $srDst -Force | Out-Null
     Copy-Item (Join-Path $RepoDir "target\shader-replace\*") $srDst -Force
@@ -88,9 +88,9 @@ try {
 
     $today = (Get-Date).ToString("yyyy-MM-dd")
     @(
-        "project: EMU-XBOX"
+        "project: MERLIN"
         "release: $ver"
-        "build: EMU-XBOX-$ver (source-portable)"
+        "build: MERLIN-$ver (source-portable)"
         "date: $today"
         "license: GPL-3.0-or-later"
     ) | Set-Content -Path (Join-Path $runner "BUILD.txt") -Encoding ascii

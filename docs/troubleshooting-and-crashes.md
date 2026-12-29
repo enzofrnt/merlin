@@ -1,6 +1,6 @@
 # Troubleshooting, Exit Codes & Crash Address Self-Diagnosis
 
-Use this guide to diagnose any startup error, exit code, or mid-game crash in seconds using `EMU-XBOX\logs\play.log` and `EMU-XBOX\data\7952987A\crashes.log`.
+Use this guide to diagnose any startup error, exit code, or mid-game crash in seconds using `MERLIN\logs\play.log` and `MERLIN\data\7952987A\crashes.log`.
 
 ---
 
@@ -8,10 +8,10 @@ Use this guide to diagnose any startup error, exit code, or mid-game crash in se
 
 | Exit Code (Decimal) | Hex Code | Meaning | Primary Fix |
 |---|---|---|---|
-| **`-2005270523`** | `0x887A0005` | `DXGI_ERROR_DEVICE_REMOVED` (GPU hung / driver reset) | **NVIDIA:** Run `emu-xbox.exe nv-profile --mb 2048` (or `1024`) as Admin.<br>**AMD / Low VRAM:** Use `series-s.cmd`, lower `stream_budget`, delete `EMU-XBOX\cache`. |
-| **`-1073741819`** | `0xC0000005` | Access Violation (most common during shader compile on **AMD RX 9060 XT / 9070 / 9070 XT**) | Update to **Enhanced v2+** (`SHA-256: 19FC9199...`), **delete `EMU-XBOX\cache`**, and relaunch. |
-| **`-1073740791`** | `0xC0000409` | Intentional abort (`WaterTarget: no host copy of the texture; stopping`) | **Laptops/Dual-GPU:** Force `EMU-XBOX\bin\emu-xbox.exe` to **High Performance GPU** in Windows Graphics Settings.<br>**8 GB GPUs:** Use `series-s.cmd` and set `stream_budget = 2500` in `options.ini`. |
-| **`-2147483645`** | `0x80000003` | Engine breakpoint / assertion (`int3`) | Check the `+0x...` offset in `EMU-XBOX\data\7952987A\crashes.log` against **Section 3** below! (Usually missing `ttdb_graphics.ttpf` or custom `resolution` in `settings.ini`). |
+| **`-2005270523`** | `0x887A0005` | `DXGI_ERROR_DEVICE_REMOVED` (GPU hung / driver reset) | **NVIDIA:** Run `merlin.exe nv-profile --mb 2048` (or `1024`) as Admin.<br>**AMD / Low VRAM:** Use `series-s.cmd`, lower `stream_budget`, delete `MERLIN\cache`. |
+| **`-1073741819`** | `0xC0000005` | Access Violation (most common during shader compile on **AMD RX 9060 XT / 9070 / 9070 XT**) | Update to **Enhanced v2+** (`SHA-256: 19FC9199...`), **delete `MERLIN\cache`**, and relaunch. |
+| **`-1073740791`** | `0xC0000409` | Intentional abort (`WaterTarget: no host copy of the texture; stopping`) | **Laptops/Dual-GPU:** Force `MERLIN\bin\merlin.exe` to **High Performance GPU** in Windows Graphics Settings.<br>**8 GB GPUs:** Use `series-s.cmd` and set `stream_budget = 2500` in `options.ini`. |
+| **`-2147483645`** | `0x80000003` | Engine breakpoint / assertion (`int3`) | Check the `+0x...` offset in `MERLIN\data\7952987A\crashes.log` against **Section 3** below! (Usually missing `ttdb_graphics.ttpf` or custom `resolution` in `settings.ini`). |
 
 ---
 
@@ -21,49 +21,49 @@ Use this guide to diagnose any startup error, exit code, or mid-game crash in se
 - **On NVIDIA GPUs:** Almost always caused by NVIDIA's default **512 MiB shader heap** filling up once ~2,200+ ray-tracing/compute pipelines are loaded right after the loading screen.
   - **Fix:** Open **PowerShell as Administrator** and run one command:
     ```powershell
-    & "C:\path\to\EMU-XBOX\bin\emu-xbox.exe" nv-profile --mb 2048
+    & "C:\path\to\MERLIN\bin\merlin.exe" nv-profile --mb 2048
     ```
-    *(Use `--mb 1024` on 8 GB cards.)* Verify it applied by running `& "C:\path\to\EMU-XBOX\bin\emu-xbox.exe" nv-profile`.
+    *(Use `--mb 1024` on 8 GB cards.)* Verify it applied by running `& "C:\path\to\MERLIN\bin\merlin.exe" nv-profile`.
   - Make sure **Resizable BAR** is enabled in BIOS and Windows **Hardware-Accelerated GPU Scheduling (HAGS)** is on.
 - **On AMD GPUs (e.g., RX 6700 XT / 6900 XT / 7000 / 9000):**
   - Launch with **`series-s.cmd`** first (Series X mode allocates significantly larger heaps and ray-tracing pools).
-  - Delete `EMU-XBOX\cache` after updating drivers or `emu-xbox.exe`.
+  - Delete `MERLIN\cache` after updating drivers or `merlin.exe`.
   - In `options.ini`, set `stream_budget = 2500` (for 8–12 GB cards) to prevent VRAM eviction hangs during world entry.
-  - **Removed a few seconds after entering the world, every run (`0x887A0006`):** from v1.1.8-amd the AMD build translates the pixel shaders that triggered this in another form by default (`XBOX_NO_LIVE_QUADS`, #353). The log says so at start: `shader translation: killed pixels leave at the kill, not with their quad`. If that line is missing on an AMD card, the wrong build is running (the Stable `emu-xbox.exe` does not do this). The first start after updating translates the shaders and recompiles most pipelines once.
+  - **Removed a few seconds after entering the world, every run (`0x887A0006`):** from v1.1.8-amd the AMD build translates the pixel shaders that triggered this in another form by default (`MERLIN_NO_LIVE_QUADS`, #353). The log says so at start: `shader translation: killed pixels leave at the kill, not with their quad`. If that line is missing on an AMD card, the wrong build is running (the Stable `merlin.exe` does not do this). The first start after updating translates the shaders and recompiles most pipelines once.
 
 ### B. `exit -1073741819` (`0xC0000005`) on AMD RX 9060 XT / RX 9070 / RX 9070 XT
 - **Cause:** AMD's `amdxc64.dll` shader compiler had two null-pointer crashes on RDNA 3/4 drivers:
   1. When a buffer's `getDimensions` size query shared a uniform heap handle with the buffer's loads.
   2. When compiling pixel shader `cad3ecfdcdcf2a7d` (breakable-glass alpha prepass).
 - **Fix:**
-  1. Download the latest **`emu-xbox.exe`** from [`v2026.12.05-enhanced-v2`](https://github.com/neon-agi/emu-xbox/releases/tag/v2026.12.05-enhanced-v2) (or newer) and place it in `EMU-XBOX\bin\emu-xbox.exe`.
-  2. **Delete the entire `EMU-XBOX\cache` folder** (mandatory — otherwise previously cached DXIL before the translator fix will still be fed to `amdxc64.dll`!).
+  1. Download the latest **`merlin.exe`** from [`v2026.12.05-enhanced-v2`](https://github.com/neon-agi/merlin/releases/tag/v2026.12.05-enhanced-v2) (or newer) and place it in `MERLIN\bin\merlin.exe`.
+  2. **Delete the entire `MERLIN\cache` folder** (mandatory — otherwise previously cached DXIL before the translator fix will still be fed to `amdxc64.dll`!).
   3. Launch `series-s.cmd`.
-  4. If a specific new shader hash still faults on an experimental AMD driver, you can skip it via `$env:XBOX_LEAVE_OUT = '<16-char-hex-hash>'`.
+  4. If a specific new shader hash still faults on an experimental AMD driver, you can skip it via `$env:MERLIN_LEAVE_OUT = '<16-char-hex-hash>'`.
 
 ### C. `exit -1073740791` (`WaterTarget: no host copy of the texture; stopping`)
 - **Cause:** `xbox` could not allocate the host D3D12 texture/readback copy for `WaterTarget` at startup.
 - **Fix 1 (90% of cases — Laptops & Desktop CPUs with iGPUs like Ryzen 7000/9000 or Intel non-F):**
-  - Windows routed `emu-xbox.exe` to your integrated Radeon/Intel graphics instead of your dedicated GPU!
-  - Go to **Windows Settings > System > Display > Graphics**, click **Add desktop app**, browse to `EMU-XBOX\bin\emu-xbox.exe`, and set it to **High Performance**.
+  - Windows routed `merlin.exe` to your integrated Radeon/Intel graphics instead of your dedicated GPU!
+  - Go to **Windows Settings > System > Display > Graphics**, click **Add desktop app**, browse to `MERLIN\bin\merlin.exe`, and set it to **High Performance**.
 - **Fix 2 (Tight VRAM on 6–8 GB GPUs):**
   - Use **`series-s.cmd`** (not `series-x.cmd`).
-  - Edit `EMU-XBOX\options.ini` and set `stream_budget = 2000` (or `2500`).
+  - Edit `MERLIN\options.ini` and set `stream_budget = 2000` (or `2500`).
   - Close VRAM-heavy background apps (web browsers, Wallpaper Engine, hardware-accelerated overlays).
 
 ### D. `Error: no replacement shaders: none of these folders exists`
-- **Cause:** You ran `emu-xbox.exe` outside the EMU-XBOX runtime folder (or compiled from source and ran `target\release\emu-xbox.exe` directly without `XBOX_SHADER_REPLACE`).
-- **Fix:** Copy `emu-xbox.exe` into your full EMU-XBOX package's **`EMU-XBOX\bin\`** folder (right beside `shader-replace\`, `dlss\`, and `fsr\`), and start the game via `series-s.cmd` or `series-x.cmd`.
+- **Cause:** You ran `merlin.exe` outside the MERLIN runtime folder (or compiled from source and ran `target\release\merlin.exe` directly without `MERLIN_SHADER_REPLACE`).
+- **Fix:** Copy `merlin.exe` into your full MERLIN package's **`MERLIN\bin\`** folder (right beside `shader-replace\`, `dlss\`, and `fsr\`), and start the game via `series-s.cmd` or `series-x.cmd`.
 
 ### E. Command Prompt Opens and Closes Immediately
-- **Cause:** Either `configure.cmd` was never run (`no game-dir.txt`), `game-dir.txt` points to the wrong folder (no `game_scarlett_master.exe`), `options.ini` has an invalid value (`frame_rate` only accepts `30`, `40`, or `60`), or you double-clicked `emu-xbox.exe` directly.
-- **Fix:** Run `configure.cmd` first, check `EMU-XBOX\options.ini`, and run `series-s.cmd` from an open Command Prompt window to read any error message printed.
+- **Cause:** Either `configure.cmd` was never run (`no game-dir.txt`), `game-dir.txt` points to the wrong folder (no `game_scarlett_master.exe`), `options.ini` has an invalid value (`frame_rate` only accepts `30`, `40`, or `60`), or you double-clicked `merlin.exe` directly.
+- **Fix:** Run `configure.cmd` first, check `MERLIN\options.ini`, and run `series-s.cmd` from an open Command Prompt window to read any error message printed.
 
 ---
 
 ## 3. Diagnosing `exit -2147483645` (`0x80000003`) by Exact Crash Offset
 
-Whenever the game exits with **`-2147483645`**, open **`EMU-XBOX\data\7952987A\crashes.log`** in Notepad and look at `#0` at the end of the file:
+Whenever the game exits with **`-2147483645`**, open **`MERLIN\data\7952987A\crashes.log`** in Notepad and look at `#0` at the end of the file:
 ```text
 xbox: unhandled exception 0x80000003 at xbox-image-b99f876b74d4a77f.dll+0x3e42541
 ```
@@ -72,19 +72,19 @@ Match the **`+0x...`** offset after `dll` to the table below:
 ### `+0x3e42541` — Crashes a Few Seconds After the Title Screen
 - **Registers:** `rcx = 0x1f31873945e`, `rsi = 0xf98c39ca2f0cd62a`, `rdi = 0x29db39a8e9fc1f17`
 - **Exact Cause:** Your game folder is missing **`data\ttdb\graphics\ttdb_graphics.ttpf`** (exact size **`34,411,776` bytes**). Certain repacks/downloads only have `ttdb_peds.ttpf`, `ttdb_props.ttpf`, and `textures_loose.ttpf` inside `data\ttdb\` with no `graphics\` subfolder. When the game looks up a graphics texture database key while entering the world, it hits this exact breakpoint.
-- **Fix:** Check `<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf`. Restore/recheck that file from a complete game package, and verify `EMU-XBOX\game-dir.txt` points to the complete game directory.
+- **Fix:** Check `<game_dir>\data\ttdb\graphics\ttdb_graphics.ttpf`. Restore/recheck that file from a complete game package, and verify `MERLIN\game-dir.txt` points to the complete game directory.
 
 ### `+0x247af2d` — Crashes Immediately at Startup (`System Init, Frame 0`) After Changing Resolution
-- **Exact Cause:** Changing `resolution` in `EMU-XBOX\data\7952987A\settings.ini` or the `F10` menu away from the console preset's native output size (`3840x2160` on `series-x.cmd`, `1920x1080` on `series-s.cmd`) — such as forcing `2560x1440` or `1920x1080` on Series X, or forcing an ultrawide size — causes the engine's UI render-target pool check to assert at `+0x247af2d`.
+- **Exact Cause:** Changing `resolution` in `MERLIN\data\7952987A\settings.ini` or the `F10` menu away from the console preset's native output size (`3840x2160` on `series-x.cmd`, `1920x1080` on `series-s.cmd`) — such as forcing `2560x1440` or `1920x1080` on Series X, or forcing an ultrawide size — causes the engine's UI render-target pool check to assert at `+0x247af2d`.
 - **Fix:**
-  1. Open `EMU-XBOX\data\7952987A\settings.ini` and **delete the `resolution = ...` line** so the game boots cleanly again.
+  1. Open `MERLIN\data\7952987A\settings.ini` and **delete the `resolution = ...` line** so the game boots cleanly again.
   2. Keep Output Resolution at default (`3840x2160` on Series X, `1920x1080` on Series S) and use **`Upscaler Scale`** in the `F10` menu (`DLSS Quality` / `Balanced` / `Performance`) to adjust internal rendering resolution!
   3. For **21:9 / 32:9 Ultrawide**, install the [VI-Ultrawide](https://github.com/outcome/VI-Ultrawide) mod rather than editing `settings.ini` alone.
 
 ### `+0x2219650` — Crashes During Boot Screens on Series S
 - **Registers:** `rdx = rdi = 0x882000`, `r8 = rsi = 0x10000`
 - **Exact Cause:** Series S mode does not support native `1920x1080` DLAA (`upscaler_scale = 1.0`).
-- **Fix:** Open `EMU-XBOX\data\7952987A\settings.ini` and change `upscaler_scale` to `quality` (`0.67`) or `performance` (`0.5`), or use `series-x.cmd`.
+- **Fix:** Open `MERLIN\data\7952987A\settings.ini` and change `upscaler_scale` to `quality` (`0.67`) or `performance` (`0.5`), or use `series-x.cmd`.
 
 ### `+0x2237178` or `+0x2237320` — Crashes Within 1 Second (`System Init, Frame 0`)
 - **Exact Cause:** Package mount failure — `appdata0.rpf` is missing, corrupted, renamed (e.g. `appdata0 (1).rpf`), or `game_scarlett_master.exe` is in a parent folder above the `.rpf` files.
@@ -101,8 +101,8 @@ Match the **`+0x...`** offset after `dll` to the table below:
 
 ### `+0x2215c35` or `+0x23cf683` — Freeze for 30 Seconds Followed by Crash
 - **Exact Cause:** The title's 30-second hang watchdog fired because the main loop stalled (usually heavy first-time shader compilation or disk I/O stall).
-- **To see what stalled:** `set XBOX_STACKS_AT_KILL=1` prints every thread's stack at the kill. **To ride out a stall:** `set XBOX_TITLE_WATCHDOG=0` tells the watchdog to quit (a real hang then no longer ends by itself).
-- **Fix:** Simply relaunch — already-compiled pipeline blobs in `EMU-XBOX\cache` are kept, so the next start picks up right where it left off.
+- **To see what stalled:** `set MERLIN_STACKS_AT_KILL=1` prints every thread's stack at the kill. **To ride out a stall:** `set MERLIN_TITLE_WATCHDOG=0` tells the watchdog to quit (a real hang then no longer ends by itself).
+- **Fix:** Simply relaunch — already-compiled pipeline blobs in `MERLIN\cache` are kept, so the next start picks up right where it left off.
 
 ---
 
@@ -110,17 +110,17 @@ Match the **`+0x...`** offset after `dll` to the table below:
 
 - **Controller / Keyboard / Mouse Doesn't Respond at Title Screen:**
   - Wait for the pipeline compilation counter at the top of the screen to finish! Input is intentionally held until all queued pipelines finish compiling.
-  - If a controller still doesn't respond afterward, close **Steam** (Steam Input hijacks controllers) and **DS4Windows** (not needed — DualSense & DS4 work natively in Enhanced `emu-xbox.exe`).
+  - If a controller still doesn't respond afterward, close **Steam** (Steam Input hijacks controllers) and **DS4Windows** (not needed — DualSense & DS4 work natively in Enhanced `merlin.exe`).
 - **1440p Monitor Shows a White Picture When Pressing `Alt+Enter` on `series-x.cmd`:**
   - Known quirk when stretching a `3840x2160` Series X swapchain via `Alt+Enter` on certain `2560x1440` displays (opening the pause menu temporarily restores it).
   - **Workaround:** Play in the normal window (Windows DWM scales it cleanly without white-out), use a third-party borderless window utility (e.g. Borderless Gaming), or run `series-s.cmd`.
 - **Missing Voices / Audio During Phone Calls:**
-  - **Fixed in [`v2026.12.05-enhanced-v5`](https://github.com/neon-agi/emu-xbox/releases/latest)+** — ported full `DECODE_CONVERT_OPUS` and `CONVERT_PCM` sample-rate conversion (`xapu.dll`) along with XMA2 overlap-buffer carry/resume (`acphal.dll` / `xbox-formats`). Replace `EMU-XBOX\bin\emu-xbox.exe` with the latest release.
+  - **Fixed in [`v2026.12.05-enhanced-v5`](https://github.com/neon-agi/merlin/releases/latest)+** — ported full `DECODE_CONVERT_OPUS` and `CONVERT_PCM` sample-rate conversion (`xapu.dll`) along with XMA2 overlap-buffer carry/resume (`acphal.dll` / `merlin-formats`). Replace `MERLIN\bin\merlin.exe` with the latest release.
   - *(Note: if the caller icon or subtitles shimmer/flicker while FSR Frame Generation is enabled, try toggling **Frame Generation: Off** in `F10`.)*
-- **Windows Defender Flagging `emu-xbox.exe` / `xbox.zip`:**
-  - False positive: `emu-xbox.exe` is an unsigned Rust compatibility layer that maps and patches an Xbox PE executable in memory, which triggers generic heuristic detections. Full GPL-3.0 source is in this repository if you prefer to audit and run `cargo build --release -p emu-xbox` yourself.
+- **Windows Defender Flagging `merlin.exe` / `xbox.zip`:**
+  - False positive: `merlin.exe` is an unsigned Rust compatibility layer that maps and patches an Xbox PE executable in memory, which triggers generic heuristic detections. Full GPL-3.0 source is in this repository if you prefer to audit and run `cargo build --release -p merlin` yourself.
 - **GTX 10-Series (Pascal, e.g., GTX 1080 Ti) / Older GPUs Without DXR or Mesh Shaders:**
-  - The game heavily uses DirectX 12 Ultimate features (Shader Model 6.6, hardware ray tracing / DXR, tiled resources). Cards without DXR / SM 6.6 (GTX 10-series, GTX 16-series) are not supported by EMU-XBOX's GPU layer.
+  - The game heavily uses DirectX 12 Ultimate features (Shader Model 6.6, hardware ray tracing / DXR, tiled resources). Cards without DXR / SM 6.6 (GTX 10-series, GTX 16-series) are not supported by MERLIN's GPU layer.
 - **Linux / Proton (`vkd3d-proton`):**
 
 ---
@@ -131,10 +131,10 @@ If your issue isn't solved above, bundle your logs safely in one click (this **a
 
 1. Open **PowerShell** or **Command Prompt** and run:
    ```powershell
-   & "C:\path\to\EMU-XBOX\bin\emu-xbox.exe" zip-logs
+   & "C:\path\to\MERLIN\bin\merlin.exe" zip-logs
    ```
-2. Find the generated `xbox-logs-<timestamp>.zip` inside **`EMU-XBOX\logs\`**.
-3. Open a new issue at **[github.com/neon-agi/emu-xbox/issues](https://github.com/neon-agi/emu-xbox/issues)** and attach:
-   - The `xbox-logs-*.zip` file
+2. Find the generated `merlin-logs-<timestamp>.zip` inside **`MERLIN\logs\`**.
+3. Open a new issue at **[github.com/neon-agi/merlin/issues](https://github.com/neon-agi/merlin/issues)** and attach:
+   - The `merlin-logs-*.zip` file
    - Your **GPU model + VRAM**, **driver version**, **CPU**, and **RAM**
    - Whether you launched **`series-s.cmd`** or **`series-x.cmd`**

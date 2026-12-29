@@ -24,20 +24,20 @@ Console titles expect a 16 GB **Unified Memory Architecture (UMA)** where CPU an
 
 ### 3. How do I go Fullscreen?
 - Press **`Alt + Enter`** at any time in-game to toggle Borderless Fullscreen.
-- Or, in Enhanced `emu-xbox.exe`, add `$env:XBOX_DISPLAY_MODE = 'borderless'` inside `EMU-XBOX\bin\launch.ps1` to start in Borderless Fullscreen automatically every time.
+- Or, in Enhanced `merlin.exe`, add `$env:MERLIN_DISPLAY_MODE = 'borderless'` inside `MERLIN\bin\launch.ps1` to start in Borderless Fullscreen automatically every time.
 
 ---
 
 ### 4. I don't see `series-s.cmd`, `series-x.cmd`, or `configure.cmd`!
 Two possibilities:
-1. **Windows hides file extensions by default:** Look for files simply named **`configure`**, **`series-s`**, and **`series-x`** (with gear/command icons) in your `EMU-XBOX\` folder.
-2. **You downloaded only the GitHub source ZIP or standalone `emu-xbox.exe`:** GitHub only hosts the open-source `xbox` code and `emu-xbox.exe` binary. You must extract the base EMU-XBOX runtime folder first (which contains `configure`, `series-s`, `series-x`, `bin\dlss`, `bin\fsr`, and `bin\shader-replace`), then place the Enhanced `emu-xbox.exe` inside **`EMU-XBOX\bin\`**.
+1. **Windows hides file extensions by default:** Look for files simply named **`configure`**, **`series-s`**, and **`series-x`** (with gear/command icons) in your `MERLIN\` folder.
+2. **You downloaded only the GitHub source ZIP or standalone `merlin.exe`:** GitHub only hosts the open-source `xbox` code and `merlin.exe` binary. You must extract the base MERLIN runtime folder first (which contains `configure`, `series-s`, `series-x`, `bin\dlss`, `bin\fsr`, and `bin\shader-replace`), then place the Enhanced `merlin.exe` inside **`MERLIN\bin\`**.
 
 ---
 
 ### 5. Do I still need NVIDIA Profile Inspector? Why did Profile Inspector not stop my crashes?
-- **With Enhanced `emu-xbox.exe`:** **No** — just run `& "C:\path\to\EMU-XBOX\bin\emu-xbox.exe" nv-profile --mb 2048` (or `1024` on 8 GB GPUs) once from an **Administrator PowerShell**.
-- **Manual NVIDIA Profile Inspector steps (if using stock `emu-xbox.exe`):**
+- **With Enhanced `merlin.exe`:** **No** — just run `& "C:\path\to\MERLIN\bin\merlin.exe" nv-profile --mb 2048` (or `1024` on 8 GB GPUs) once from an **Administrator PowerShell**.
+- **Manual NVIDIA Profile Inspector steps (if using stock `merlin.exe`):**
   1. Open `nvidiaProfileInspector.exe`, click **Create new profile** (sun/star icon), name it `xbox`.
   2. Enable the **Show unknown settings** filter icon (top bar) so hidden driver hex keys appear.
   3. Find **`0x001ABC0F`** and set it to **`0x80000000`** (2 GB, for 12 GB+ GPUs) or **`0x40000000`** (1 GB, for 8–10 GB GPUs).
@@ -47,18 +47,18 @@ Two possibilities:
 
 ### 6. Why does my game crash after 5–10 minutes on an 8 GB GPU (e.g., RTX 3070 Laptop / 4060), or have random frame drops while driving?
 - **Crashes after 5–10 minutes:**
-  1. Verify the NVIDIA shader heap (`0x001ABC0F`) is actually applied to **`emu-xbox.exe`** (`& "C:\path\to\EMU-XBOX\bin\emu-xbox.exe" nv-profile` should say `1024 MiB` or `2048 MiB`, not `512 MiB`).
-  2. Open `EMU-XBOX\options.ini` and set **`stream_budget = 2000`** (or `2200`) so streamed textures don't exceed 8 GB VRAM as you drive across the map.
+  1. Verify the NVIDIA shader heap (`0x001ABC0F`) is actually applied to **`merlin.exe`** (`& "C:\path\to\MERLIN\bin\merlin.exe" nv-profile` should say `1024 MiB` or `2048 MiB`, not `512 MiB`).
+  2. Open `MERLIN\options.ini` and set **`stream_budget = 2000`** (or `2200`) so streamed textures don't exceed 8 GB VRAM as you drive across the map.
   3. Press **`F10`** in-game and set **Texture Detail** to **`-1`** if VRAM still hits 100%.
   4. On 16 GB RAM PCs, make sure your Windows **Pagefile (Virtual Memory)** is enabled on an SSD (System Managed or 16–32 GB).
 - **Stutters / frame drops in new areas:**
-  - Ensure the game and `EMU-XBOX\cache` are on an **NVMe SSD** (not an HDD).
-  - After updating GPU drivers, delete `EMU-XBOX\cache` once so pipelines rebuild cleanly for the new driver.
+  - Ensure the game and `MERLIN\cache` are on an **NVMe SSD** (not an HDD).
+  - After updating GPU drivers, delete `MERLIN\cache` once so pipelines rebuild cleanly for the new driver.
 
 ---
 
-### 7. Copying saves crashed EMU-XBOX or started a new game from scratch!
-- **Started from scratch:** You must copy **both** `saves\` **and** `storage\` into `EMU-XBOX\data\7952987A\` (so you have `EMU-XBOX\data\7952987A\saves\` and `EMU-XBOX\data\7952987A\storage\`), with no extra nested folder.
+### 7. Copying saves crashed MERLIN or started a new game from scratch!
+- **Started from scratch:** You must copy **both** `saves\` **and** `storage\` into `MERLIN\data\7952987A\` (so you have `MERLIN\data\7952987A\saves\` and `MERLIN\data\7952987A\storage\`), with no extra nested folder.
 
 ---
 
@@ -69,5 +69,5 @@ Yes — once unpacked, both contain the same Xbox Series `game_scarlett_master.e
 
 ### 9. Where did the source code come from, and what if I don't trust prebuilt `.exe` files?
 - The original `src.zip` (`commit 1c2a608`, `GPL-3.0-or-later`) was published by CNF in Fluxer announcements.
-- The [`stock-original`](https://github.com/neon-agi/emu-xbox/tree/stock-original) branch is the **exact, unmodified** source archive.
-- Every single line added in our Enhanced Fork (`main`) is public and auditable via GitHub commit diffs. If you never run prebuilt `.exe` binaries from the internet (good security practice!), simply install Rust + Visual Studio C++ Build Tools + Windows SDK and run `cargo build --release -p emu-xbox` yourself.
+- The [`stock-original`](https://github.com/neon-agi/merlin/tree/stock-original) branch is the **exact, unmodified** source archive.
+- Every single line added in our Enhanced Fork (`main`) is public and auditable via GitHub commit diffs. If you never run prebuilt `.exe` binaries from the internet (good security practice!), simply install Rust + Visual Studio C++ Build Tools + Windows SDK and run `cargo build --release -p merlin` yourself.

@@ -1,10 +1,10 @@
-# EMU-XBOX
+# MERLIN
 
 **A multi-vendor DirectX 12 & Direct-UMA Xbox Series compatibility runtime for NVIDIA RTX, AMD Radeon (RDNA 2–4 / Strix Halo / handheld APUs), and Intel Arc GPUs on Windows 11.**
 
-> **Disclaimer:** This repository, its installer, and its releases contain **no third-party application files, code, or copyrighted assets**. You must supply your own legally obtained files. EMU-XBOX is an independent open-source project (`GPL-3.0-or-later`).
+> **Disclaimer:** This repository, its installer, and its releases contain **no third-party application files, code, or copyrighted assets**. You must supply your own legally obtained files. MERLIN is an independent open-source project (`GPL-3.0-or-later`).
 
-**[⬇ Download v0.0.5](https://github.com/neon-agi/emu-xbox/releases)**: standalone installer (**`EMU-XBOX-v0.0.5-Setup.exe`**) or portable ZIP (**`EMU-XBOX-v0.0.5-portable-windows-x64.zip`**).
+**[⬇ Download v0.0.1](https://github.com/neon-agi/merlin/releases)**: standalone installer (**`MERLIN-v0.0.1-Setup.exe`**) or portable ZIP (**`MERLIN-v0.0.1-portable-windows-x64.zip`**).
 
 **Contents:** [Quick start](#quick-start) · [Supported hardware](#supported-hardware) · [Automated benchmarking](#automated-benchmarking) · [Hotkeys & configuration](#hotkeys--configuration) · [Build from source](#build-from-source)
 
@@ -27,12 +27,12 @@
 | **Drivers** | AMD Adrenalin **26.11+**, current NVIDIA Game Ready, or current Intel Arc driver |
 
 **Installer (recommended):**
-1. Download and run **`EMU-XBOX-v0.0.5-Setup.exe`** from [Releases](https://github.com/neon-agi/emu-xbox/releases).
+1. Download and run **`MERLIN-v0.0.1-Setup.exe`** from [Releases](https://github.com/neon-agi/merlin/releases).
 2. It detects your GPU/CPU, links your game folder without copying (`runner\game_dir.txt`), preserves existing saves and warm shader caches on upgrades, and offers the optional NVIDIA 2 GB Shader Heap Profile.
 3. Launch via **`launch.exe`** (or **Save & Launch** in `GameSetup.exe`).
 
 **Portable ZIP:**
-1. Extract **`EMU-XBOX-v0.0.5-portable-windows-x64.zip`** (e.g. `D:\Games\EMU-XBOX\`).
+1. Extract **`MERLIN-v0.0.1-portable-windows-x64.zip`** (e.g. `D:\Games\MERLIN\`).
 2. Run **`GameSetup.exe`**, select your game folder and preset, then start **`launch.exe`**.
 
 > **First launch:** shaders compile once (~10–25 min, progress on screen). Subsequent launches boot in ~8 seconds.
@@ -42,10 +42,10 @@
 
 ```powershell
 # Print detected GPU, CPU topology, DXR/EB status, and recommended preset
-.\EMU-XBOX-v0.0.5-Setup.exe --probe
+.\MERLIN-v0.0.1-Setup.exe --probe
 
 # Unattended install with auto preset and optional NVIDIA 2 GB shader heap profile
-.\EMU-XBOX-v0.0.5-Setup.exe --install-dir "D:\Games\EMU-XBOX" --game-dir "D:\Games\MyApp\game" --preset auto --nv-profile
+.\MERLIN-v0.0.1-Setup.exe --install-dir "D:\Games\MERLIN" --game-dir "D:\Games\MyApp\game" --preset auto --nv-profile
 ```
 
 Valid `--preset` values: `auto`, `uma-auto`, `6gb`, `8gb`, `8gb-quality`, `12gb`, `16gb`, `4k`, `keep`.
@@ -60,7 +60,7 @@ Valid `--preset` values: `auto`, `uma-auto`, `6gb`, `8gb`, `8gb-quality`, `12gb`
 ├── uninstall.exe         # Surgical uninstaller (never touches game\ or unrelated files)
 ├── presets\              # Lossless Xbox Series X & 6 GB entry preset templates
 └── runner\
-    ├── bin\              # emu-xbox.exe, Agility SDK (D3D12\), fsr\, xess\, presentmon\, shader-replace\ (97 .dxil)
+    ├── bin\              # merlin.exe, Agility SDK (D3D12\), fsr\, xess\, presentmon\, shader-replace\ (97 .dxil)
     ├── cache\            # Shader cache, pipeline blobs, dstorage, images, and ngx\ (DLSS data)
     ├── data\             # Saves & in-game settings.ini
     ├── logs\             # Per-run logs, latest play.log, runs.tsv, raw PresentMon CSVs
@@ -86,7 +86,7 @@ All **`>= 8 GB` discrete** and **`>= 24 GB` UMA** presets use **lossless Xbox Se
 | **NVIDIA RTX 20 / 30 / 40 / 50** | DLSS | FSR 3.1 (20/30) · DLSS-G (40/50) | `reflex = on`, `nvapi_cvv = on` (Turing), optional 2 GB shader heap profile |
 | **AMD RDNA 2 / 3 / 3.5 & APUs** | FSR `3.1.6` | FSR `3.1` FG | `antilag2 = off`, `fg_proxy = off`, `uma_mode = on` on `>= 24 GB` UMA |
 | **AMD RDNA 4 (RX 9000)** | FSR Auto (`FSR 4`) | FSR Auto | `antilag2 = off`, `fg_proxy = off`, RDNA 4 defaults |
-| **Intel Arc (Alchemist / Battlemage / Core Ultra)** | FSR `3.1.6` | FSR `3.1` FG (or optional `XeSS FG`) | `XBOX_XESS_PATH` pinned to `runner\bin\xess\` |
+| **Intel Arc (Alchemist / Battlemage / Core Ultra)** | FSR `3.1.6` | FSR `3.1` FG (or optional `XeSS FG`) | `MERLIN_XESS_PATH` pinned to `runner\bin\xess\` |
 
 <details>
 <summary>CPU topology auto-tuning & Strix Halo BIOS UMA guide</summary>
@@ -190,8 +190,8 @@ Launch via **`benchmark.exe`**, **`launch.exe --benchmark`**, or the in-game **`
 
 ```powershell
 # 1. Runtime + 97 HLSL shader overrides
-cargo build --offline --locked --release -p emu-xbox
-Copy-Item target\release\emu-xbox.exe ..\installed\runner\bin\emu-xbox.exe -Force
+cargo build --offline --locked --release -p merlin
+Copy-Item target\release\merlin.exe ..\installed\runner\bin\merlin.exe -Force
 Copy-Item target\shader-replace\* ..\installed\runner\bin\shader-replace\ -Force
 
 # 2. Standalone tools
@@ -201,13 +201,13 @@ rustc @flags launcher\main.rs    -o ..\installed\launch.exe
 rustc @flags benchmark\main.rs   -o ..\installed\benchmark.exe
 rustc @flags gamesetup\main.rs   -o ..\installed\GameSetup.exe
 rustc @flags uninstaller\main.rs -o ..\installed\uninstall.exe
-rustc @flags installer\main.rs   -o target\installer\EMU-XBOX-Setup.exe
+rustc @flags installer\main.rs   -o target\installer\MERLIN-Setup.exe
 
 # 3. Assemble a source portable folder (auto-configures on first launch)
 powershell -ExecutionPolicy Bypass -File .\tools\make-portable.ps1
 
 # 4. Package installer, portable ZIP & SHA-256 checksums
-powershell -ExecutionPolicy Bypass -File .\tools\package-release.ps1 -Version v0.0.5
+powershell -ExecutionPolicy Bypass -File .\tools\package-release.ps1 -Version v0.0.1
 ```
 
 ---

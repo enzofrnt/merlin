@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/*"]
 
 [workspace.package]
-version = "0.0.5"
+version = "0.0.1"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-or-later"
@@ -11,16 +11,16 @@ publish = false
 
 [workspace.dependencies]
 # Internal crates
-xbox-core = { path = "crates/xbox-core" }
-xbox-pe = { path = "crates/xbox-pe" }
-xbox-loader = { path = "crates/xbox-loader" }
-xbox-hle = { path = "crates/xbox-hle" }
-xbox-gpu = { path = "crates/xbox-gpu" }
-xbox-shader = { path = "crates/xbox-shader" }
-xbox-formats = { path = "crates/xbox-formats" }
-xbox-pipeline = { path = "crates/xbox-pipeline" }
-xbox-game = { path = "crates/xbox-game" }
-xbox-tracy = { path = "crates/xbox-tracy" }
+merlin-core = { path = "crates/merlin-core" }
+merlin-pe = { path = "crates/merlin-pe" }
+merlin-loader = { path = "crates/merlin-loader" }
+merlin-hle = { path = "crates/merlin-hle" }
+merlin-gpu = { path = "crates/merlin-gpu" }
+merlin-shader = { path = "crates/merlin-shader" }
+merlin-formats = { path = "crates/merlin-formats" }
+merlin-pipeline = { path = "crates/merlin-pipeline" }
+merlin-game = { path = "crates/merlin-game" }
+merlin-tracy = { path = "crates/merlin-tracy" }
 
 # External crates
 anyhow = "1.0.104"
@@ -67,18 +67,18 @@ opt-level = 2
 
 [profile.release]
 debug = "line-tables-only"
-# Across crates: every title call enters `xbox-hle` and crosses into
-# `xbox-gpu`, and without this nothing is inlined over that line.
+# Across crates: every title call enters `merlin-hle` and crosses into
+# `merlin-gpu`, and without this nothing is inlined over that line.
 lto = "thin"
 
 # The development build: release code generation plus the `diagnostics`
-# feature (`cargo build --profile diag -p emu-xbox --features diagnostics`),
+# feature (`cargo build --profile diag -p merlin --features diagnostics`),
 # kept in its own folder so it does not evict the plain release build.
 [profile.diag]
 inherits = "release"
 
 # The profiling build: release code generation plus the `tracy` feature
-# (`cargo build --profile tracy -p emu-xbox --features tracy`), in its own
+# (`cargo build --profile tracy -p merlin --features tracy`), in its own
 # folder beside release and diag.
 [profile.tracy]
 inherits = "release"

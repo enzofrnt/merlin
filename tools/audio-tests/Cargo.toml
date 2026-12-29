@@ -1,5 +1,5 @@
 [package]
-name = "xbox-audio-tests"
+name = "merlin-audio-tests"
 version = "0.0.0"
 edition = "2024"
 publish = false
@@ -8,7 +8,7 @@ publish = false
 [workspace]
 
 [dependencies]
-xbox-formats = { path = "../../crates/xbox-formats" }
+merlin-formats = { path = "../../crates/merlin-formats" }
 tracing = "0.1.44"
 
 [features]

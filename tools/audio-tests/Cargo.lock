@@ -3,15 +3,15 @@
 version = 4
 
 [[package]]
-name = "xbox-audio-tests"
+name = "merlin-audio-tests"
 version = "0.0.0"
 dependencies = [
- "xbox-formats",
+ "merlin-formats",
  "tracing",
 ]
 
 [[package]]
-name = "xbox-formats"
+name = "merlin-formats"
 version = "0.1.0"
 
 [[package]]

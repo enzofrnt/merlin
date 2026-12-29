@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    Packages clean, zero-game-files EMU-XBOX release artifacts for Windows x64:
-      1. EMU-XBOX-<Version>-Setup.exe                (standalone self-contained installer)
-      2. EMU-XBOX-<Version>-portable-windows-x64.zip (extract-and-run portable archive)
-      3. EMU-XBOX-<Version>-SHA256SUMS.txt           (SHA-256 checksums for GitHub Releases)
+    Packages clean, zero-game-files MERLIN release artifacts for Windows x64:
+      1. MERLIN-<Version>-Setup.exe                (standalone self-contained installer)
+      2. MERLIN-<Version>-portable-windows-x64.zip (extract-and-run portable archive)
+      3. MERLIN-<Version>-SHA256SUMS.txt           (SHA-256 checksums for GitHub Releases)
 
 .DESCRIPTION
-    Stages launch.exe, benchmark.exe, GameSetup.exe, uninstall.exe and runner\bin\* (emu-xbox.exe,
+    Stages launch.exe, benchmark.exe, GameSetup.exe, uninstall.exe and runner\bin\* (merlin.exe,
     FSR, D3D12 Agility SDK, PresentMon, shader-replace, SDL3, VC runtime DLLs) from the install
     folder, plus presets\*, runner\options.ini, runner\controls.ini, runner\bindings.ini,
     runner\bench\* templates, README.md, CHANGELOG.md and LICENSE from the repo, and
@@ -15,7 +15,7 @@
 
     Layout: <RepoDir> (parent of tools\), <WorkspaceRoot>\installed (-InstallDir),
     <WorkspaceRoot>\dist (-OutDir). The installer stub (-StubExe) defaults to
-    <RepoDir>\target\installer\EMU-XBOX-Setup.exe, built from installer\main.rs.
+    <RepoDir>\target\installer\MERLIN-Setup.exe, built from installer\main.rs.
 
 .EXAMPLE
     .\tools\package-release.ps1 -Version v3.0.0
@@ -41,7 +41,7 @@ if ([string]::IsNullOrWhiteSpace($InstallDir)) {
 }
 $RunnerDir = Join-Path $InstallDir "runner"
 if ([string]::IsNullOrWhiteSpace($StubExe)) {
-    $StubExe = Join-Path $RepoDir "target\installer\EMU-XBOX-Setup.exe"
+    $StubExe = Join-Path $RepoDir "target\installer\MERLIN-Setup.exe"
 }
 
 if ([string]::IsNullOrWhiteSpace($Version)) {
@@ -57,40 +57,40 @@ if ($Version -match '-dirty$') {
     throw "Version gate failed: refusing to package dirty version '$Version'. Commit and tag cleanly before packaging."
 }
 
-$PortableName = "EMU-XBOX-$Version-portable-windows-x64"
+$PortableName = "MERLIN-$Version-portable-windows-x64"
 $StageDir = Join-Path $OutDir $PortableName
 $PortableZip = Join-Path $OutDir "$PortableName.zip"
-$StandaloneExe = Join-Path $OutDir "EMU-XBOX-$Version-Setup.exe"
-$ChecksumsPath = Join-Path $OutDir "EMU-XBOX-$Version-SHA256SUMS.txt"
+$StandaloneExe = Join-Path $OutDir "MERLIN-$Version-Setup.exe"
+$ChecksumsPath = Join-Path $OutDir "MERLIN-$Version-SHA256SUMS.txt"
 
 if (-not (Test-Path $StubExe)) {
     throw "Required installer stub missing: $StubExe (build installer\main.rs into it first, or pass -StubExe)"
 }
 
-# Pre-packaging binary & HUD version gate: verify emu-xbox.exe was rebuilt on the clean tagged commit.
-$EmuXboxExe = Join-Path $RunnerDir "bin\emu-xbox.exe"
-if (-not (Test-Path $EmuXboxExe)) {
-    throw "Required runtime binary missing: $EmuXboxExe"
+# Pre-packaging binary & HUD version gate: verify merlin.exe was rebuilt on the clean tagged commit.
+$MerlinExe = Join-Path $RunnerDir "bin\merlin.exe"
+if (-not (Test-Path $MerlinExe)) {
+    throw "Required runtime binary missing: $MerlinExe"
 }
-$cliVer = (& $EmuXboxExe --version).Trim()
-if ($LASTEXITCODE -ne 0 -or $cliVer -ne "EMU-XBOX $Version") {
-    throw "Version gate failed: '$EmuXboxExe --version' returned '$cliVer' (exit=$LASTEXITCODE), expected 'EMU-XBOX $Version'. Commit, tag '$Version', and rebuild emu-xbox.exe before packaging."
+$cliVer = (& $MerlinExe --version).Trim()
+if ($LASTEXITCODE -ne 0 -or $cliVer -ne "MERLIN $Version") {
+    throw "Version gate failed: '$MerlinExe --version' returned '$cliVer' (exit=$LASTEXITCODE), expected 'MERLIN $Version'. Commit, tag '$Version', and rebuild merlin.exe before packaging."
 }
-$exeBytes = [System.IO.File]::ReadAllBytes($EmuXboxExe)
+$exeBytes = [System.IO.File]::ReadAllBytes($MerlinExe)
 $exeText = [System.Text.Encoding]::ASCII.GetString($exeBytes)
 $dirtyHits = @([regex]::Matches($exeText, "v\d+\.\d+\.\d+-dirty") | ForEach-Object { $_.Value } | Sort-Object -Unique)
 if ($dirtyHits.Count -gt 0) {
-    throw "Version gate failed: embedded -dirty version string(s) found in emu-xbox.exe: $($dirtyHits -join ', ')"
+    throw "Version gate failed: embedded -dirty version string(s) found in merlin.exe: $($dirtyHits -join ', ')"
 }
 if ($exeText -notmatch [regex]::Escape($Version)) {
-    throw "Version gate failed: expected version '$Version' not found in emu-xbox.exe binary strings."
+    throw "Version gate failed: expected version '$Version' not found in merlin.exe binary strings."
 }
-$TargetReleaseExe = Join-Path $RepoDir "target\release\emu-xbox.exe"
+$TargetReleaseExe = Join-Path $RepoDir "target\release\merlin.exe"
 if (Test-Path $TargetReleaseExe) {
     $hTarget = (Get-FileHash -Algorithm SHA256 -Path $TargetReleaseExe).Hash
-    $hInstalled = (Get-FileHash -Algorithm SHA256 -Path $EmuXboxExe).Hash
+    $hInstalled = (Get-FileHash -Algorithm SHA256 -Path $MerlinExe).Hash
     if ($hTarget -ne $hInstalled) {
-        throw "Version gate failed: SHA-256 mismatch between target\release\emu-xbox.exe ($hTarget) and installed copy ($hInstalled)."
+        throw "Version gate failed: SHA-256 mismatch between target\release\merlin.exe ($hTarget) and installed copy ($hInstalled)."
     }
 }
 
@@ -100,7 +100,7 @@ if (Test-Path $StandaloneExe) { Remove-Item $StandaloneExe -Force }
 if (Test-Path $ChecksumsPath) { Remove-Item $ChecksumsPath -Force }
 New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
 
-# 1. Top-level portable files & docs (note: no stub EMU-XBOX-Setup.exe inside the portable ZIP)
+# 1. Top-level portable files & docs (note: no stub MERLIN-Setup.exe inside the portable ZIP)
 $topFiles = @(
     @{ Src = (Join-Path $InstallDir "launch.exe"); Dst = (Join-Path $StageDir "launch.exe") },
     @{ Src = (Join-Path $InstallDir "benchmark.exe"); Dst = (Join-Path $StageDir "benchmark.exe") },
@@ -129,7 +129,7 @@ $buildLines = Get-Content (Join-Path $RunnerDir "BUILD.txt")
 $today = (Get-Date).ToString("yyyy-MM-dd")
 $buildLines = $buildLines | ForEach-Object {
     if ($_ -match '^release: ') { "release: $Version" }
-    elseif ($_ -match '^build: EMU-XBOX-\S+(.*)$') { "build: EMU-XBOX-$Version$($Matches[1])" }
+    elseif ($_ -match '^build: MERLIN-\S+(.*)$') { "build: MERLIN-$Version$($Matches[1])" }
     elseif ($_ -match '^date: ') { "date: $today" }
     else { $_ }
 }
@@ -191,7 +191,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
     $false
 )
 
-# 5. Build Standalone self-contained EMU-XBOX-<Version>-Setup.exe:
+# 5. Build Standalone self-contained MERLIN-<Version>-Setup.exe:
 #    If presets\golden\default\7952987A\saves exists locally, embed it ONLY inside Setup.exe
 #    (kept strictly out of Git source and out of the portable ZIP).
 $GoldenSrc = Join-Path $RepoDir "presets\golden"
@@ -213,7 +213,7 @@ try {
         $SetupPayloadZip = $TempPayloadZip
     }
 
-    # [EMU-XBOX-Setup.exe stub] + [ZIP payload] + [8B magic "EMUXPKG1" | u64 offset | u64 length]
+    # [MERLIN-Setup.exe stub] + [ZIP payload] + [8B magic "MRLNPKG1" | u64 offset | u64 length]
     $stubBytes = [System.IO.File]::ReadAllBytes($StubExe)
     $zipBytes = [System.IO.File]::ReadAllBytes($SetupPayloadZip)
     $payloadOffset = [uint64]$stubBytes.LongLength
@@ -223,7 +223,7 @@ try {
     try {
         $fs.Write($stubBytes, 0, $stubBytes.Length)
         $fs.Write($zipBytes, 0, $zipBytes.Length)
-        $magic = [System.Text.Encoding]::ASCII.GetBytes("EMUXPKG1")
+        $magic = [System.Text.Encoding]::ASCII.GetBytes("MRLNPKG1")
         $offBytes = [System.BitConverter]::GetBytes($payloadOffset)
         $lenBytes = [System.BitConverter]::GetBytes($payloadLen)
         $fs.Write($magic, 0, 8)

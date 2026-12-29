@@ -1,5 +1,5 @@
 //! Standalone automated fresh-game benchmark, PresentMon capture, benchmark report
-//! submission-pack generator, and autonomous history/comparison runner for EMU-XBOX.
+//! submission-pack generator, and autonomous history/comparison runner for MERLIN.
 //!
 //! Compiles with pure `std` and `-D warnings` into `installed\benchmark.exe`.
 //! Real saves under `runner\data\` are never modified: every run executes
@@ -167,7 +167,7 @@ struct RunSummary {
 fn print_usage() {
     println!(
         "\
-EMU-XBOX Automated Benchmark & PresentMon Runner
+MERLIN Automated Benchmark & PresentMon Runner
 
 USAGE:
   benchmark.exe [OPTIONS]
@@ -198,8 +198,8 @@ OPTIONS:
   --compile-timeout <secs>   First-run shader & pipeline compile timeout before r0s (default: 3600)
   --cooldown <secs>          Sleep between suite runs in seconds (default: 10)
   --no-warmup                Skip automatic one-time cold-cache warmup pass on fresh installs
-  --profile                  Enable XBOX_CARD_TIMES=1 GPU/CPU pass profiling (off by default)
-  --no-profile               Force XBOX_CARD_TIMES=0 (default for --single / --4k)
+  --profile                  Enable MERLIN_CARD_TIMES=1 GPU/CPU pass profiling (off by default)
+  --no-profile               Force MERLIN_CARD_TIMES=0 (default for --single / --4k)
   --no-presentmon            Skip PresentMon CSV capture (still writes native frames.csv)
   --no-screenshot            Skip mid-benchmark proof PNG screenshot capture
   --series-s | --series-x    Force console profile
@@ -456,7 +456,7 @@ fn resolve_game_exe(root: &Path, runner_dir: &Path) -> Result<PathBuf, String> {
     if local.is_file() {
         return Ok(local);
     }
-    if let Ok(env_dir) = env::var("XBOX_GAME_DIR") {
+    if let Ok(env_dir) = env::var("MERLIN_GAME_DIR") {
         let p = PathBuf::from(env_dir.trim());
         let candidate = if p.is_file() { p } else { p.join("game_scarlett_master.exe") };
         if candidate.is_file() {
@@ -941,40 +941,40 @@ fn configure_command(
     let options_path = runner_dir.join("options.ini");
 
     for (k, _) in env::vars() {
-        if k.to_ascii_uppercase().starts_with("XBOX_") {
+        if k.to_ascii_uppercase().starts_with("MERLIN_") {
             cmd.env_remove(k);
         }
     }
 
-    cmd.env("XBOX_RUN_ID", run_id.to_string());
-    cmd.env("XBOX_RUN_TAG", run_tag);
-    cmd.env("XBOX_RUN_LOG", log_name);
-    cmd.env("XBOX_OPTIONS_INI", &options_path);
-    cmd.env("XBOX_LAUNCHER_MANAGED", "0");
-    cmd.env("XBOX_BENCH_MODE", "1");
-    cmd.env("XBOX_PERF_OVERLAY", "1");
-    cmd.env("XBOX_SAFEGUARDS", if safeguards_on { "1" } else { "0" });
-    cmd.env("XBOX_4K_OUTPUT_TEST", if is_4k_output_test { "1" } else { "0" });
-    cmd.env("XBOX_INPUT_SCRIPT", script_path);
+    cmd.env("MERLIN_RUN_ID", run_id.to_string());
+    cmd.env("MERLIN_RUN_TAG", run_tag);
+    cmd.env("MERLIN_RUN_LOG", log_name);
+    cmd.env("MERLIN_OPTIONS_INI", &options_path);
+    cmd.env("MERLIN_LAUNCHER_MANAGED", "0");
+    cmd.env("MERLIN_BENCH_MODE", "1");
+    cmd.env("MERLIN_PERF_OVERLAY", "1");
+    cmd.env("MERLIN_SAFEGUARDS", if safeguards_on { "1" } else { "0" });
+    cmd.env("MERLIN_4K_OUTPUT_TEST", if is_4k_output_test { "1" } else { "0" });
+    cmd.env("MERLIN_INPUT_SCRIPT", script_path);
     if let Some(pm) = pm_csv_path {
-        cmd.env("XBOX_PM_CSV", pm);
+        cmd.env("MERLIN_PM_CSV", pm);
     }
-    cmd.env("XBOX_FRAME_CSV", frame_csv_path);
+    cmd.env("MERLIN_FRAME_CSV", frame_csv_path);
 
-    cmd.env("XBOX_CACHE_DIR", &cache_dir);
-    cmd.env("XBOX_DATA_DIR", active_data);
-    cmd.env("XBOX_CONTROLS_INI", runner_dir.join("controls.ini"));
-    cmd.env("XBOX_FSR_PATH", bin_dir.join("fsr"));
+    cmd.env("MERLIN_CACHE_DIR", &cache_dir);
+    cmd.env("MERLIN_DATA_DIR", active_data);
+    cmd.env("MERLIN_CONTROLS_INI", runner_dir.join("controls.ini"));
+    cmd.env("MERLIN_FSR_PATH", bin_dir.join("fsr"));
     let xess_dir = bin_dir.join("xess");
     if xess_dir.is_dir() {
-        cmd.env("XBOX_XESS_PATH", xess_dir);
+        cmd.env("MERLIN_XESS_PATH", xess_dir);
     }
-    cmd.env("XBOX_DISPLAY_MODE", "borderless");
-    cmd.env("XBOX_BORDERLESS_EXACT", "1");
-    cmd.env("XBOX_PACK_COPIES", "1");
-    cmd.env("XBOX_DESCRIPTOR_STRIPES", "1");
-    cmd.env("XBOX_COPY_MEMO", "1");
-    cmd.env("XBOX_TEXTURE_AT_CACHE", "1");
+    cmd.env("MERLIN_DISPLAY_MODE", "borderless");
+    cmd.env("MERLIN_BORDERLESS_EXACT", "1");
+    cmd.env("MERLIN_PACK_COPIES", "1");
+    cmd.env("MERLIN_DESCRIPTOR_STRIPES", "1");
+    cmd.env("MERLIN_COPY_MEMO", "1");
+    cmd.env("MERLIN_TEXTURE_AT_CACHE", "1");
 
     let caps = caps_from_hw(hw);
     let ram = safeguards::RamTier::detect(caps.os_ram_mb);
@@ -994,8 +994,8 @@ fn configure_command(
         opt(opts, "alias_share", "default")
     };
     match eff_alias_share {
-        "on" | "1" | "true" => { cmd.env("XBOX_ALIAS_SHARE", "1"); }
-        "off" | "0" | "false" => { cmd.env("XBOX_ALIAS_SHARE", "0"); }
+        "on" | "1" | "true" => { cmd.env("MERLIN_ALIAS_SHARE", "1"); }
+        "off" | "0" | "false" => { cmd.env("MERLIN_ALIAS_SHARE", "0"); }
         _ => {}
     }
     let eff_uma_mode = if submission_clean_mem {
@@ -1004,8 +1004,8 @@ fn configure_command(
         opt(opts, "uma_mode", "default")
     };
     match eff_uma_mode {
-        "on" | "1" | "true" | "auto" => { cmd.env("XBOX_UMA_MODE", "1"); }
-        "off" | "0" | "false" => { cmd.env("XBOX_UMA_MODE", "0"); }
+        "on" | "1" | "true" | "auto" => { cmd.env("MERLIN_UMA_MODE", "1"); }
+        "off" | "0" | "false" => { cmd.env("MERLIN_UMA_MODE", "0"); }
         _ => {}
     }
     let eff_purge_dxil = if submission_clean_mem {
@@ -1014,28 +1014,28 @@ fn configure_command(
         opt(opts, "purge_dxil", "default")
     };
     match eff_purge_dxil {
-        "on" | "1" | "true" => { cmd.env("XBOX_PURGE_DXIL", "1"); }
-        "off" | "0" | "false" => { cmd.env("XBOX_PURGE_DXIL", "0"); }
+        "on" | "1" | "true" => { cmd.env("MERLIN_PURGE_DXIL", "1"); }
+        "off" | "0" | "false" => { cmd.env("MERLIN_PURGE_DXIL", "0"); }
         _ => {}
     }
 
-    cmd.env("XBOX_MOUSE_CAMERA", "direct");
-    cmd.env("XBOX_KEYBOARD_DRIVING", "1");
-    cmd.env("XBOX_VEHICLE_AUTO_CENTER", "0");
+    cmd.env("MERLIN_MOUSE_CAMERA", "direct");
+    cmd.env("MERLIN_KEYBOARD_DRIVING", "1");
+    cmd.env("MERLIN_VEHICLE_AUTO_CENTER", "0");
 
     if opt(opts, "shader_replace", "on") == "off" {
         let none_dir = bin_dir.join("shader-replace-none");
         let _ = fs::create_dir_all(&none_dir);
-        cmd.env("XBOX_SHADER_REPLACE", none_dir);
+        cmd.env("MERLIN_SHADER_REPLACE", none_dir);
     } else {
         let sr_dir = bin_dir.join("shader-replace");
         if sr_dir.is_dir() {
-            cmd.env("XBOX_SHADER_REPLACE", sr_dir);
+            cmd.env("MERLIN_SHADER_REPLACE", sr_dir);
         }
     }
 
     if profile {
-        cmd.env("XBOX_CARD_TIMES", "1");
+        cmd.env("MERLIN_CARD_TIMES", "1");
     }
 
     let set_if_not_default = |cmd: &mut Command, key: &str, env_name: &str, default: &str| {
@@ -1044,12 +1044,12 @@ fn configure_command(
             cmd.env(env_name, v);
         }
     };
-    set_if_not_default(cmd, "frame_rate", "XBOX_FRAME_RATE", "default");
-    set_if_not_default(cmd, "wave_lanes", "XBOX_HOST_MAX_WAVE", "default");
-    set_if_not_default(cmd, "fsr_version", "XBOX_FSR_VERSION", hw.default_fsr_version());
-    set_if_not_default(cmd, "fsr_fg_version", "XBOX_FSR_FG_VERSION", hw.default_fsr_fg_version());
+    set_if_not_default(cmd, "frame_rate", "MERLIN_FRAME_RATE", "default");
+    set_if_not_default(cmd, "wave_lanes", "MERLIN_HOST_MAX_WAVE", "default");
+    set_if_not_default(cmd, "fsr_version", "MERLIN_FSR_VERSION", hw.default_fsr_version());
+    set_if_not_default(cmd, "fsr_fg_version", "MERLIN_FSR_FG_VERSION", hw.default_fsr_fg_version());
     if custom_settings {
-        set_if_not_default(cmd, "xess_fg", "XBOX_XESS_FG", "off");
+        set_if_not_default(cmd, "xess_fg", "MERLIN_XESS_FG", "off");
     }
     let clamp_opt_mb = |key: &str, cap: u64| -> Option<String> {
         if submission_clean_mem {
@@ -1075,7 +1075,7 @@ fn configure_command(
         (v != "default").then(|| v.to_owned())
     };
     if let Some(ref v) = kept_mips_eff {
-        cmd.env("XBOX_KEPT_MIPS_MB", v);
+        cmd.env("MERLIN_KEPT_MIPS_MB", v);
     }
     let ram_budget_eff = if let Some(ref p) = safe_plan {
         clamp_opt_mb("ram_budget", p.ram_budget_mb)
@@ -1084,152 +1084,152 @@ fn configure_command(
         (v != "default").then(|| v.to_owned())
     };
     if let Some(ref v) = ram_budget_eff {
-        cmd.env("XBOX_RAM_BUDGET_MB", v);
+        cmd.env("MERLIN_RAM_BUDGET_MB", v);
     }
     if let Some(ref p) = safe_plan
         && opt(opts, "purge_dxil", "default") == "default"
         && p.purge_dxil == "on"
     {
-        cmd.env("XBOX_PURGE_DXIL", "1");
+        cmd.env("MERLIN_PURGE_DXIL", "1");
     }
     if submission_clean_mem {
         if let Some(ref p) = safe_plan
             && p.drawn_cap > 0
         {
-            cmd.env("XBOX_DRAWN_CAP", p.drawn_cap.to_string());
+            cmd.env("MERLIN_DRAWN_CAP", p.drawn_cap.to_string());
         }
     } else {
-        set_if_not_default(cmd, "drawn_cap", "XBOX_DRAWN_CAP", "default");
+        set_if_not_default(cmd, "drawn_cap", "MERLIN_DRAWN_CAP", "default");
     }
-    set_if_not_default(cmd, "compile_threads", "XBOX_PRELOAD_THREADS", "default");
-    set_if_not_default(cmd, "heap_nonuniform", "XBOX_HEAP_NONUNIFORM", "default");
-    set_if_not_default(cmd, "amd_leave_out", "XBOX_AMD_LEAVE_OUT", "default");
-    set_if_not_default(cmd, "amd_fast_lower", "XBOX_AMD_FAST_LOWER", "default");
-    set_if_not_default(cmd, "amd_fast_fp", "XBOX_AMD_FAST_FP", "default");
-    set_if_not_default(cmd, "panel_corner", "XBOX_PANEL_CORNER", "default");
-    set_if_not_default(cmd, "panel_opacity", "XBOX_PANEL_OPACITY", "default");
-    set_if_not_default(cmd, "audio_gain", "XBOX_DSP_GAIN", "default");
-    set_if_not_default(cmd, "recording_threads", "XBOX_SUBRENDER_WORKERS", "default");
+    set_if_not_default(cmd, "compile_threads", "MERLIN_PRELOAD_THREADS", "default");
+    set_if_not_default(cmd, "heap_nonuniform", "MERLIN_HEAP_NONUNIFORM", "default");
+    set_if_not_default(cmd, "amd_leave_out", "MERLIN_AMD_LEAVE_OUT", "default");
+    set_if_not_default(cmd, "amd_fast_lower", "MERLIN_AMD_FAST_LOWER", "default");
+    set_if_not_default(cmd, "amd_fast_fp", "MERLIN_AMD_FAST_FP", "default");
+    set_if_not_default(cmd, "panel_corner", "MERLIN_PANEL_CORNER", "default");
+    set_if_not_default(cmd, "panel_opacity", "MERLIN_PANEL_OPACITY", "default");
+    set_if_not_default(cmd, "audio_gain", "MERLIN_DSP_GAIN", "default");
+    set_if_not_default(cmd, "recording_threads", "MERLIN_SUBRENDER_WORKERS", "default");
 
     match opt(opts, "ace_compute", "default") {
-        "off" | "0" => { cmd.env("XBOX_OPT_ACE_COMPUTE", "0"); }
-        "on" | "1" => { cmd.env("XBOX_OPT_ACE_COMPUTE", "1"); }
+        "off" | "0" => { cmd.env("MERLIN_OPT_ACE_COMPUTE", "0"); }
+        "on" | "1" => { cmd.env("MERLIN_OPT_ACE_COMPUTE", "1"); }
         _ => {}
     }
     match opt(opts, "fence_wait", "default") {
-        "off" | "0" => { cmd.env("XBOX_OPT_FENCE_WAIT", "0"); }
-        "on" | "1" => { cmd.env("XBOX_OPT_FENCE_WAIT", "1"); }
+        "off" | "0" => { cmd.env("MERLIN_OPT_FENCE_WAIT", "0"); }
+        "on" | "1" => { cmd.env("MERLIN_OPT_FENCE_WAIT", "1"); }
         _ => {}
     }
     match opt(opts, "gpu_pacer", "default") {
-        "off" | "0" => { cmd.env("XBOX_OPT_GPU_PACER", "0"); }
-        "on" | "1" => { cmd.env("XBOX_OPT_GPU_PACER", "1"); }
+        "off" | "0" => { cmd.env("MERLIN_OPT_GPU_PACER", "0"); }
+        "on" | "1" => { cmd.env("MERLIN_OPT_GPU_PACER", "1"); }
         _ => {}
     }
     let late_most = opt(opts, "late_most", "default");
     if late_most != "default" && late_most.parse::<usize>().is_ok_and(|n| n >= 64) {
-        cmd.env("XBOX_LATE_MOST", late_most);
+        cmd.env("MERLIN_LATE_MOST", late_most);
     }
     match opt(opts, "pace_present", "default") {
-        "off" | "0" => { cmd.env("XBOX_OPT_PACE_PRESENT", "0"); }
-        "on" | "1" => { cmd.env("XBOX_OPT_PACE_PRESENT", "1"); }
+        "off" | "0" => { cmd.env("MERLIN_OPT_PACE_PRESENT", "0"); }
+        "on" | "1" => { cmd.env("MERLIN_OPT_PACE_PRESENT", "1"); }
         _ => {}
     }
     match opt(opts, "tlas_fast_build", "off") {
-        "off" | "0" => { cmd.env("XBOX_OPT_TLAS_FAST_BUILD", "0"); }
-        "on" | "1" => { cmd.env("XBOX_OPT_TLAS_FAST_BUILD", "1"); }
+        "off" | "0" => { cmd.env("MERLIN_OPT_TLAS_FAST_BUILD", "0"); }
+        "on" | "1" => { cmd.env("MERLIN_OPT_TLAS_FAST_BUILD", "1"); }
         _ => {}
     }
     match opt(opts, "controls", "default") {
-        "mnk" => { cmd.env("XBOX_CONTROLS", "mnk"); }
-        "pad" => { cmd.env("XBOX_CONTROLS", "pad"); }
-        "auto" => { cmd.env("XBOX_CONTROLS", "auto"); }
+        "mnk" => { cmd.env("MERLIN_CONTROLS", "mnk"); }
+        "pad" => { cmd.env("MERLIN_CONTROLS", "pad"); }
+        "auto" => { cmd.env("MERLIN_CONTROLS", "auto"); }
         _ => {}
     }
     match opt(opts, "mouse_camera", "default") {
-        "stick" => { cmd.env("XBOX_MOUSE_CAMERA", "stick"); }
-        "direct" => { cmd.env("XBOX_MOUSE_CAMERA", "direct"); }
+        "stick" => { cmd.env("MERLIN_MOUSE_CAMERA", "stick"); }
+        "direct" => { cmd.env("MERLIN_MOUSE_CAMERA", "direct"); }
         _ => {}
     }
     match opt(opts, "keyboard_driving", "default") {
-        "off" | "0" => { cmd.env("XBOX_KEYBOARD_DRIVING", "0"); }
-        "on" | "1" => { cmd.env("XBOX_KEYBOARD_DRIVING", "1"); }
+        "off" | "0" => { cmd.env("MERLIN_KEYBOARD_DRIVING", "0"); }
+        "on" | "1" => { cmd.env("MERLIN_KEYBOARD_DRIVING", "1"); }
         _ => {}
     }
     match opt(opts, "vehicle_auto_center", "default") {
-        "on" | "1" => { cmd.env("XBOX_VEHICLE_AUTO_CENTER", "1"); }
-        "off" | "0" => { cmd.env("XBOX_VEHICLE_AUTO_CENTER", "0"); }
+        "on" | "1" => { cmd.env("MERLIN_VEHICLE_AUTO_CENTER", "1"); }
+        "off" | "0" => { cmd.env("MERLIN_VEHICLE_AUTO_CENTER", "0"); }
         _ => {}
     }
     if opt(opts, "uma_zerocopy", "off") == "on" {
-        cmd.env("XBOX_UMA_ZEROCOPY", "1");
+        cmd.env("MERLIN_UMA_ZEROCOPY", "1");
     }
     if opt(opts, "gpu_debug", "off") == "on" {
-        cmd.env("XBOX_D3D12_DRED", "1");
+        cmd.env("MERLIN_D3D12_DRED", "1");
     }
     let pipeline_wait = opt(opts, "pipeline_wait", "4");
     if pipeline_wait != "full" {
-        cmd.env("XBOX_PIPELINE_WAIT_MS", pipeline_wait);
+        cmd.env("MERLIN_PIPELINE_WAIT_MS", pipeline_wait);
     }
     let cpu_cores = opt(opts, "cpu_cores", "fast");
     if cpu_cores != "fast" {
-        cmd.env("XBOX_CORES", cpu_cores);
+        cmd.env("MERLIN_CORES", cpu_cores);
     }
     let leave_out = opt(opts, "leave_out", "none");
     if leave_out != "none" {
-        cmd.env("XBOX_LEAVE_OUT", leave_out);
+        cmd.env("MERLIN_LEAVE_OUT", leave_out);
     }
     if opt(opts, "fg_hudless", "on") == "off" {
-        cmd.env("XBOX_FG_HUDLESS", "0");
+        cmd.env("MERLIN_FG_HUDLESS", "0");
     }
     if opt(opts, "mesh_counts", "default") == "exact" {
-        cmd.env("XBOX_MESH_COUNTS", "exact");
+        cmd.env("MERLIN_MESH_COUNTS", "exact");
     }
     match opt(opts, "no_live_quads", "default") {
-        "off" => { cmd.env("XBOX_NO_LIVE_QUADS", "0"); }
+        "off" => { cmd.env("MERLIN_NO_LIVE_QUADS", "0"); }
         "default" => {}
-        other => { cmd.env("XBOX_NO_LIVE_QUADS", other); }
+        other => { cmd.env("MERLIN_NO_LIVE_QUADS", other); }
     }
     if opt(opts, "defer_discards", "off") == "on" {
-        cmd.env("XBOX_DEFER_DISCARDS", "1");
+        cmd.env("MERLIN_DEFER_DISCARDS", "1");
     }
     if opt(opts, "pipeline_hold", "all") == "drawn" {
-        cmd.env("XBOX_PIPELINE_HOLD", "drawn");
+        cmd.env("MERLIN_PIPELINE_HOLD", "drawn");
     }
     if custom_settings && opt(opts, "fg_proxy", "off") == "on" {
-        cmd.env("XBOX_FSR_FG_PROXY", "1");
+        cmd.env("MERLIN_FSR_FG_PROXY", "1");
     }
     if opt(opts, "game_taa", "auto") == "keep" {
-        cmd.env("XBOX_KEEP_GAME_TAA", "1");
+        cmd.env("MERLIN_KEEP_GAME_TAA", "1");
     }
     if opt(opts, "bindings_only", "off") == "on" {
-        cmd.env("XBOX_BINDINGS_ONLY", "1");
+        cmd.env("MERLIN_BINDINGS_ONLY", "1");
     }
     let prompts = opt(opts, "prompts", "auto");
     if prompts != "auto" {
-        cmd.env("XBOX_PROMPTS", prompts);
+        cmd.env("MERLIN_PROMPTS", prompts);
     }
     if custom_settings {
         match opt(opts, "antilag2", "off") {
-            "on" => { cmd.env("XBOX_ANTILAG2", "1"); }
-            "off" => { cmd.env("XBOX_ANTILAG2", "0"); }
+            "on" => { cmd.env("MERLIN_ANTILAG2", "1"); }
+            "off" => { cmd.env("MERLIN_ANTILAG2", "0"); }
             _ => {}
         }
     } else {
-        cmd.env("XBOX_ANTILAG2", "0");
+        cmd.env("MERLIN_ANTILAG2", "0");
     }
     match opt(opts, "heap_first_lane", "default") {
-        "on" => { cmd.env("XBOX_HEAP_FIRST_LANE", "1"); }
-        "off" => { cmd.env("XBOX_HEAP_FIRST_LANE", "0"); }
+        "on" => { cmd.env("MERLIN_HEAP_FIRST_LANE", "1"); }
+        "off" => { cmd.env("MERLIN_HEAP_FIRST_LANE", "0"); }
         _ => {}
     }
     if opt(opts, "audio_reverb", "on") == "off" {
-        cmd.env("XBOX_DSP_CONVOLVE", "0");
+        cmd.env("MERLIN_DSP_CONVOLVE", "0");
     }
     if opt(opts, "byte_views", "default") == "off" {
-        cmd.env("XBOX_BYTE_VIEWS", "0");
+        cmd.env("MERLIN_BYTE_VIEWS", "0");
     }
-    set_if_not_default(cmd, "worker_poll_us", "XBOX_WORKER_POLL_US", "default");
+    set_if_not_default(cmd, "worker_poll_us", "MERLIN_WORKER_POLL_US", "default");
 
     cmd.arg("run").arg(game_exe).arg("--execute");
     if series_s {
@@ -1273,7 +1273,7 @@ fn spawn_presentmon_cli(exe: &Path, pid: u32, out_csv: &Path) -> Option<Child> {
         .arg("--terminate_on_proc_exit")
         .arg("--stop_existing_session")
         .arg("--session_name")
-        .arg("XBOX_BENCH")
+        .arg("MERLIN_BENCH")
         .spawn()
         .ok()
 }
@@ -1834,7 +1834,7 @@ fn parse_run_log(
             });
             continue;
         }
-        if line.contains("the card's time by what ran (XBOX_CARD_TIMES)")
+        if line.contains("the card's time by what ran (MERLIN_CARD_TIMES)")
             && let Some(last) = samples.last_mut()
         {
             last.gfx_ms = parse_first_f64_after(&line, "graphics queue ");
@@ -2160,7 +2160,7 @@ fn append_history(bench_dir: &Path, summary: &RunSummary) {
         let _ = f.flush();
     }
     let all = load_history(bench_dir);
-    let mut md = String::from("# EMU-XBOX Benchmark Progress Ledger\n\n");
+    let mut md = String::from("# MERLIN Benchmark Progress Ledger\n\n");
     md.push_str("| Run | Label | Ver | Status | Res (mode) | FPS avg | PM 1% Low | p99 ms | Prep ms | GPU gfx/cmp | VRAM L1 | RAM |\n");
     md.push_str("|---:|---|---|---|---|---:|---:|---:|---:|---|---:|---:|\n");
     for s in &all {
@@ -2180,9 +2180,9 @@ fn append_history(bench_dir: &Path, summary: &RunSummary) {
 
 fn format_report_pack(s: &RunSummary) -> String {
     let mut md = String::new();
-    md.push_str(&format!("# EMU-XBOX Benchmark Report Pack — Run #{}\n\n", s.run_id));
+    md.push_str(&format!("# MERLIN Benchmark Report Pack — Run #{}\n\n", s.run_id));
     md.push_str("| Field | Value |\n|---|---|\n");
-    md.push_str(&format!("| Build / Version | `EMU-XBOX {}` (`{}`) |\n", s.version, s.tag));
+    md.push_str(&format!("| Build / Version | `MERLIN {}` (`{}`) |\n", s.version, s.tag));
     if s.is_4k_output_test {
         md.push_str("| Mode Tag | `4K OUTPUT TEST` |\n");
     }
@@ -2241,7 +2241,7 @@ fn format_report_pack(s: &RunSummary) -> String {
 
 fn format_report(summaries: &[RunSummary]) -> String {
     let mut md = String::new();
-    md.push_str("# EMU-XBOX Automated Fresh-Game Benchmark Report\n\n");
+    md.push_str("# MERLIN Automated Fresh-Game Benchmark Report\n\n");
     md.push_str("| Run | Label | Status | Scope | n | FPS avg (pk) | Δ FPS vs #1 | Med / p99 ms | Jitter med / p95 | Prep ms (per 1k) | GPU gfx / cmp ms |\n");
     md.push_str("|---:|---|---|---|---:|---|---:|---|---|---|---|\n");
     let base_fps = summaries.first().map_or(0.0, |s| s.fps_avg);
@@ -2326,7 +2326,7 @@ fn print_compare(a: &RunSummary, b: &RunSummary) {
     let delta = |va: f64, vb: f64| -> String {
         if va.abs() < 1e-6 { "-".to_owned() } else { format!("{:+.1}%", (vb - va) * 100.0 / va) }
     };
-    println!("# EMU-XBOX Comparison: Run #{} vs Run #{}\n", a.run_id, b.run_id);
+    println!("# MERLIN Comparison: Run #{} vs Run #{}\n", a.run_id, b.run_id);
     println!("| Metric | Run #{} ({}) | Run #{} ({}) | Delta |", a.run_id, a.label, b.run_id, b.label);
     println!("|---|---:|---:|---:|");
     println!("| Resolution (mode) | {} ({}) | {} ({}) | - |", a.res, a.upscaler_mode, b.res, b.upscaler_mode);
@@ -2407,10 +2407,10 @@ fn execute() -> Result<(), String> {
 
     let interactive_launch = env::args().len() == 1 || cfg.from_launcher;
     let hw = hw_detect::detect_hardware();
-    let xbox_exe = runner_dir.join("bin").join("emu-xbox.exe");
+    let xbox_exe = runner_dir.join("bin").join("merlin.exe");
     let game_exe = resolve_game_exe(root, &runner_dir)?;
     if !xbox_exe.is_file() {
-        return Err(format!("EMU-XBOX runtime binary not found: {}", xbox_exe.display()));
+        return Err(format!("MERLIN runtime binary not found: {}", xbox_exe.display()));
     }
 
     // Auto-select default golden snapshot (or any saved golden snapshot) unless overridden or --fresh-boot is passed.
@@ -2575,7 +2575,7 @@ fn execute() -> Result<(), String> {
         !matches!(opt(&base_opts, "safeguards", "on"), "off" | "0" | "false")
     };
     println!("================================================================");
-    println!("  EMU-XBOX Automated Benchmark Runner");
+    println!("  MERLIN Automated Benchmark Runner");
     println!("  Runs planned : {} | Version: {}", expanded.len(), version);
     println!("  Hardware     : {} | {}", hw.gpu.vendor.arch_label(), hw.cpu.topology_label());
     println!("  Run Duration : FULL (<= 6 min total automated benchmark)");
@@ -2754,7 +2754,7 @@ fn execute() -> Result<(), String> {
                 }
                 Err(e) => {
                     finish_presentmon_child(pm_child);
-                    return Err(format!("Failed waiting on emu-xbox.exe: {e}"));
+                    return Err(format!("Failed waiting on merlin.exe: {e}"));
                 }
             }
         };
