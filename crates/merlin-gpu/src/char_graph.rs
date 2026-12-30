@@ -23,8 +23,8 @@ use crate::shadow::Shadow;
 pub(crate) use outcome::summary;
 pub use outcome::{Outcome, count, report};
 
-const TRUNK_CODE: &[u8] = include_bytes!("char_graph/trunk.dxil");
-const WIDE_CODE: &[u8] = include_bytes!("char_graph/wide.dxil");
+const TRUNK_CODE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/trunk.dxil"));
+const WIDE_CODE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wide.dxil"));
 const WIDE_GROUP: u32 = 64;
 const MODELS: usize = 16;
 const FRAMES: usize = 8;

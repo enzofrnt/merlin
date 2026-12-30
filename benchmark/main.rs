@@ -2398,10 +2398,10 @@ fn execute() -> Result<(), String> {
 
     let interactive_launch = env::args().len() == 1 || cfg.from_launcher;
     let hw = hw_detect::detect_hardware();
-    let xbox_exe = runner_dir.join("bin").join("merlin.exe");
+    let merlin_exe = runner_dir.join("bin").join("merlin.exe");
     let game_exe = resolve_game_exe(root, &runner_dir)?;
-    if !xbox_exe.is_file() {
-        return Err(format!("MERLIN runtime binary not found: {}", xbox_exe.display()));
+    if !merlin_exe.is_file() {
+        return Err(format!("MERLIN runtime binary not found: {}", merlin_exe.display()));
     }
 
     // Auto-select default golden snapshot (or any saved golden snapshot) unless overridden or --fresh-boot is passed.
@@ -2799,7 +2799,7 @@ fn execute() -> Result<(), String> {
             .map_err(|e| format!("Failed to open {}: {e}", w_log_path.display()))?;
         let stderr_file = File::create(&w_err_path)
             .map_err(|e| format!("Failed to open {}: {e}", w_err_path.display()))?;
-        let mut cmd = Command::new(&xbox_exe);
+        let mut cmd = Command::new(&merlin_exe);
         cmd.current_dir(&runner_dir);
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.stdout(Stdio::from(stdout_file));
@@ -2828,7 +2828,7 @@ fn execute() -> Result<(), String> {
         let _ = io::stdout().flush();
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("Failed to start warmup {}: {e}", xbox_exe.display()))?;
+            .map_err(|e| format!("Failed to start warmup {}: {e}", merlin_exe.display()))?;
         let pid = child.id();
         let (w_code, w_secs, w_to, _) = run_child_loop(
             &mut child,
@@ -2922,7 +2922,7 @@ fn execute() -> Result<(), String> {
         let stderr_file = File::create(&err_path)
             .map_err(|e| format!("Failed to open {}: {e}", err_path.display()))?;
 
-        let mut cmd = Command::new(&xbox_exe);
+        let mut cmd = Command::new(&merlin_exe);
         cmd.current_dir(&runner_dir);
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.stdout(Stdio::from(stdout_file));
@@ -2953,7 +2953,7 @@ fn execute() -> Result<(), String> {
 
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("Failed to start {}: {e}", xbox_exe.display()))?;
+            .map_err(|e| format!("Failed to start {}: {e}", merlin_exe.display()))?;
         let pid = child.id();
         let shot_name = format!("report-run{run_id:03}.png");
         let shot_path = reports_dir.join(&shot_name);

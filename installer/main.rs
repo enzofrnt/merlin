@@ -357,8 +357,8 @@ fn preset_from_tier(tier: hw_detect::MemoryTier) -> PresetId {
     }
 }
 
-fn nv_profile_heap_mb(xbox_exe: &Path) -> Option<u32> {
-    let out = Command::new(xbox_exe)
+fn nv_profile_heap_mb(merlin_exe: &Path) -> Option<u32> {
+    let out = Command::new(merlin_exe)
         .args(["nv-profile", "--exe", "game_scarlett_master.exe"])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -379,19 +379,19 @@ fn nv_profile_heap_mb(xbox_exe: &Path) -> Option<u32> {
     min_mb
 }
 
-fn maybe_apply_nvidia_shader_heap(xbox_exe: &Path, log: &mut Vec<String>) {
-    if !xbox_exe.is_file() {
+fn maybe_apply_nvidia_shader_heap(merlin_exe: &Path, log: &mut Vec<String>) {
+    if !merlin_exe.is_file() {
         log.push("Skipped NVIDIA 2 GB shader heap profile (merlin.exe missing).".to_owned());
         return;
     }
-    if let Some(cur_mb) = nv_profile_heap_mb(xbox_exe)
+    if let Some(cur_mb) = nv_profile_heap_mb(merlin_exe)
         && cur_mb >= 1024
     {
         log.push(format!("NVIDIA shader heap already set to {cur_mb} MiB (>= 1024 MiB) — no UAC prompt needed."));
         return;
     }
     let verb = to_wide("runas");
-    let file = to_wide(&xbox_exe.to_string_lossy());
+    let file = to_wide(&merlin_exe.to_string_lossy());
     let params = to_wide("nv-profile --mb 2048 --exe \"game_scarlett_master.exe\"");
     let rc = unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), params.as_ptr(), null(), 0) };
     if rc > 32 {

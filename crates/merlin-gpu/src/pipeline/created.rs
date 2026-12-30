@@ -773,8 +773,9 @@ fn parse(bytes: &[u8]) -> (Vec<Listed>, u64) {
 }
 
 /// Pipelines known to be created only during gameplay (hashes and graphics
-/// state only; no shaders or host paths), merged from verified runs.
-const KNOWN_VARIANTS: &[u8] = include_bytes!("known-variants.bin");
+/// state only; no shaders or host paths), merged from verified runs into
+/// `known-variants.txt` and encoded into `OUT_DIR/known-variants.bin` by `build.rs`.
+const KNOWN_VARIANTS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/known-variants.bin"));
 
 fn known_variants_on() -> bool {
     std::env::var_os("MERLIN_KNOWN_VARIANTS").is_none_or(|v| v.to_str().map(str::trim) != Some("0"))

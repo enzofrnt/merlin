@@ -61,12 +61,18 @@ fn extra_sharp_bias() -> f32 {
 }
 
 fn adjusted_bias(first: f32, second: f32, mode: FilteringMode) -> f32 {
-    if mode != FilteringMode::Aniso16Sharp {
-        return first;
-    }
     let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
     let sec = clean(second).clamp(-2.0, 31.0 / 16.0);
-    let extra = if sec < 0.0 { sec } else { extra_sharp_bias() };
+    let extra = match mode {
+        FilteringMode::Aniso16Sharp => {
+            if sec < 0.0 {
+                sec
+            } else {
+                extra_sharp_bias()
+            }
+        }
+        FilteringMode::Default | FilteringMode::Aniso16 => sec,
+    };
     (clean(first) + extra).clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX)
 }
 
@@ -167,9 +173,13 @@ mod tests {
         // Comparison samplers never get overridden.
         let cmp = Fields { compare: 4, ..base };
         assert_eq!(cmp.host_with_mode(FilteringMode::Aniso16).MaxAnisotropy, 4);
-        // 16x-sharp applies negative secondary mip bias or the default sharp upscaler bias (-0.5).
-        assert_eq!(adjusted_bias(0.0, -0.5, FilteringMode::Default), 0.0);
+        // Default and 16x honor the console's finite secondary mip bias; 16x-sharp adds
+        // the default sharp upscaler bias (-0.5) when the secondary bias is non-negative.
+        assert_eq!(adjusted_bias(0.0, -0.5, FilteringMode::Default), -0.5);
+        assert_eq!(adjusted_bias(0.0, 0.5, FilteringMode::Default), 0.5);
+        assert_eq!(adjusted_bias(0.0, -0.5, FilteringMode::Aniso16), -0.5);
         assert_eq!(adjusted_bias(0.0, -0.5, FilteringMode::Aniso16Sharp), -0.5);
         assert_eq!(adjusted_bias(0.0, 0.5, FilteringMode::Aniso16Sharp), -0.5);
+        assert_eq!(adjusted_bias(0.0, f32::NAN, FilteringMode::Default), 0.0);
     }
 }

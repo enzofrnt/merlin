@@ -464,12 +464,12 @@ fn preset_from_tier(tier: hw_detect::MemoryTier) -> PresetId {
 }
 
 fn launch_nv_profile_uac(root: &Path) -> Result<(), String> {
-    let xbox_exe = root.join("runner").join("bin").join("merlin.exe");
-    if !xbox_exe.is_file() {
-        return Err(format!("merlin.exe not found at {}", xbox_exe.display()));
+    let merlin_exe = root.join("runner").join("bin").join("merlin.exe");
+    if !merlin_exe.is_file() {
+        return Err(format!("merlin.exe not found at {}", merlin_exe.display()));
     }
     let verb = to_wide("runas");
-    let file = to_wide(&xbox_exe.to_string_lossy());
+    let file = to_wide(&merlin_exe.to_string_lossy());
     let params = to_wide("nv-profile --mb 2048 --exe \"game_scarlett_master.exe\"");
     let rc = unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), file.as_ptr(), params.as_ptr(), null(), 0) };
     if rc > 32 {

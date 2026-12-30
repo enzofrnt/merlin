@@ -34,7 +34,7 @@ const LOW: u32 = 1 << 24;
 /// Input bytes per schedule round.
 const ROUND_BYTES: usize = 8;
 
-/// The tables xbox ships with (see [`Tables::parse`]).
+/// The tables MERLIN ships with (see [`Tables::parse`]).
 const BUILTIN: &[u8] = include_bytes!("bcpack-tables.bin");
 
 /// What decides this decoder's output: its source and its tables. The
@@ -127,7 +127,7 @@ impl Reader<'_> {
 }
 
 impl Tables {
-    /// The tables xbox ships with.
+    /// The tables MERLIN ships with.
     pub fn builtin() -> Result<Tables, Error> {
         Tables::parse(BUILTIN)
     }

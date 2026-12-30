@@ -60,7 +60,7 @@ Valid `--preset` values: `auto`, `uma-auto`, `6gb`, `8gb`, `8gb-quality`, `12gb`
 ├── uninstall.exe         # Surgical uninstaller (never touches game\ or unrelated files)
 ├── presets\              # Lossless Xbox Series X & 6 GB entry preset templates
 └── runner\
-    ├── bin\              # merlin.exe, Agility SDK (D3D12\), fsr\, xess\, presentmon\, shader-replace\ (97 .dxil)
+    ├── bin\              # merlin.exe, Agility SDK (D3D12\), fsr\, xess\, dittosr\, presentmon\, shader-replace\ (99 .dxil)
     ├── cache\            # Shader cache, pipeline blobs, dstorage, images, and ngx\ (DLSS data)
     ├── data\             # Saves & in-game settings.ini
     ├── logs\             # Per-run logs, latest play.log, runs.tsv, raw PresentMon CSVs
