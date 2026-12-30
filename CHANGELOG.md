@@ -2,6 +2,21 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.0.4 — MERLIN] - 2026-12-30
+
+### Added
+- **Bundled VIrage `v1.0.1` Benchmark Integration & Standardized Port Harness:**
+  - Bundled unmodified **VIrage `v1.0.1`** headless package (`VIrage-App.exe`, `mods\VIrage.asi`, `mods\VIrage.ini`, `LICENSE`, `THIRD_PARTY_LICENSES.txt`, `SOURCE.txt`) in `runner\virage\` for zero-dependency benchmarking (`GPL-3.0-or-later`), replacing the legacy internal `benchmark.exe` / PresentMon / golden-save harness.
+  - Added dedicated isolated benchmark modes in `GameSetup.exe`, `launch.exe` (`--benchmark-portwatch-x`, `--benchmark-portwatch-s`, `--benchmark`, and `-ref` 7-pass reference tracks), and the in-game `F9` Run Menu. Every benchmark run stages an isolated `<run_dir>\data\` copy via `MERLIN_DATA_DIR` and isolated `MERLIN_MODS_DIR` so user gameplay settings and saves are never touched.
+  - Implemented `sdk/virage.h` lifecycle callbacks (`virage_expect_title_mapped`, `virage_on_title_mapped`, and `virage_set_pre_exit_callback`), `port.json` manifest output (`BENCHMARK_PORT_MANIFEST` / `BENCHMARK_METRICS_DIR`), `metrics/merlin.jsonl` collector (`render.pipelines_compiled`, `render.pending_pipelines`, and authoritative monotonic `render.dropped_draws`), `--port-info` and `--port-prepare` CLI flags, and portable `runner\` auto-discovery in `merlin-core`.
+- **Full-Resolution Zero-Stutter PNG Screenshots (`F12`, `F9` Menu & 10 s Benchmark Intervals):**
+  - Added post-overlay swap-chain back-buffer PNG capture (`crates/merlin-gpu/src/screenshots.rs`) via `F12`, the `F9` Run Menu (`Screenshot (F12)`), and automatic 10-second intervals during benchmarks (`<run_dir>\screenshots\`) alongside `VIRAGE_SNAPSHOTS=1` (`series\run_01_snap_*.png`), using async fence-retired GPU readback and background PNG compression with zero frame-time stalls.
+- **MERLIN Branding & Native Application Icons:**
+  - Added multi-resolution PE icon resources (`assets\merlin.ico` / `merlin.rc`), DPI-aware Win32 window icons across `merlin.exe`, `launch.exe`, `GameSetup.exe`, `uninstall.exe`, and `MERLIN-Setup.exe`, and the `README.md` hero banner.
+
+### Fixed
+- **Performance Overlay (`F8`) Readouts:** Widened panel columns so `"version"` never clips on long version strings, displayed internal render scale and resolution (`2/3 1.50x`, `render > output`) when using the title's built-in upscaler, and reset rolling `1% / 0.1% / longest` frame-time windows after initial 3D world-entry load stalls settle.
+
 ## [v0.0.3 — MERLIN] - 2026-12-30
 
 ### Added
