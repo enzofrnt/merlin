@@ -7,11 +7,12 @@
 //!
 //! - **prebuild** ([`prebuild`]): the host's sizes of the same inputs, translated as the build
 //!   translates them ([`header`], [`describe`]: levels, counts, formats, flags, which buffers
-//!   are present; no buffer is read, as D3D12's prebuild reads none). Every size the title has
-//!   for a structure and its scratch comes from this call, so its arena, budget and caps count
-//!   the host's bytes. Inputs the layer does not build by their description (procedural, a
-//!   format or layout it does not take) are answered 0, the title's own word for no
-//!   structure: it allocates and builds nothing for them;
+//!   are present; no buffer is read, as D3D12's prebuild reads none). Triangles, procedural
+//!   AABBs (`D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS`), and both `ARRAY` and
+//!   `ARRAY_OF_POINTERS` element layouts are supported. Every size the title has for a structure
+//!   and its scratch comes from this call, so its arena, budget and caps count the host's
+//!   bytes. Only malformed, unreadable, or unknown descriptions are answered 0, the title's own
+//!   word for no structure: it allocates and builds nothing for them;
 //! - **build**: a bottom level from the call's geometry descriptions (vertex and index
 //!   buffers from their host copies, each geometry's 3x4 transform as the title's bytes at the
 //!   call ([`Job::transforms`]); the console's packed index format 53, as 16-bit indices, and
@@ -513,7 +514,10 @@ fn allocate(len: u64, triangles: u64, array: bool) -> Option<Arc<Range>> {
 
 /// The triangles of a geometry as the host builds it (D3D12's primitive indices run below it).
 fn triangles_of(d: &D3D12_RAYTRACING_GEOMETRY_DESC) -> u32 {
-    // SAFETY: triangle descriptions (`geometry` makes only those).
+    if d.Type != D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES {
+        return 0;
+    }
+    // SAFETY: checked `d.Type == TRIANGLES`.
     let t = unsafe { d.Anonymous.Triangles };
     if t.VertexCount == 0 || t.VertexBuffer.StartAddress == 0 {
         0
@@ -2364,6 +2368,8 @@ struct Job {
     transforms: Vec<(usize, u64, [u32; 12])>,
     /// Top level: the title's instance array (host address, its bias from 16 bytes).
     instances: Option<(u64, u32)>,
+    /// Top level (`ARRAY_OF_POINTERS`): dereferenced contiguous instance descriptions (64 bytes each).
+    instance_bytes: Option<Vec<u8>>,
     /// Top level: its instance array's range ([`instance_array`]).
     array: Option<Arc<Range>>,
     /// The host's sizes of the structure, built in full ([`size_job`]).
@@ -2844,7 +2850,7 @@ fn job_from_header(dest: u64, hdr: Result<Header, Refusal>) -> Option<Job> {
         map().as_mut().and_then(|m| gone(m, dest));
         None
     };
-    let Header { top, flags, count, descs: at } = match hdr {
+    let Header { top, flags, count, array_of_pointers, descs: at } = match hdr {
         Ok(h) => h,
         Err(r) => return refuse(r),
     };
@@ -2858,6 +2864,7 @@ fn job_from_header(dest: u64, hdr: Result<Header, Refusal>) -> Option<Job> {
         positions: Vec::new(),
         transforms: Vec::new(),
         instances: None,
+        instance_bytes: None,
         array: None,
         info: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default(),
         block: None,
@@ -2874,7 +2881,28 @@ fn job_from_header(dest: u64, hdr: Result<Header, Refusal>) -> Option<Job> {
         return Some(job);
     }
     if top {
-        // 64-byte instance descriptions in title memory.
+        // 64-byte instance descriptions in title memory (`ARRAY` or `ARRAY_OF_POINTERS`).
+        if array_of_pointers {
+            let Some(ptrs) = read_pointer_array(at, count) else {
+                return refuse(Refusal::Unreadable);
+            };
+            let mut buf = vec![0u8; ptrs.len() * 64];
+            for (i, &ptr) in ptrs.iter().enumerate() {
+                if ptr == 0 || !read_bytes(ptr, &mut buf[i * 64..(i + 1) * 64]) {
+                    return refuse(Refusal::Unreadable);
+                }
+            }
+            #[cfg(feature = "diagnostics")]
+            {
+                let mut d = vec![[0u32; 16]; ptrs.len()];
+                // SAFETY: plain data of that many bytes.
+                let bytes = unsafe { std::slice::from_raw_parts_mut(d.as_mut_ptr().cast::<u8>(), d.len() * 64) };
+                bytes.copy_from_slice(&buf);
+                job.described = d;
+            }
+            job.instance_bytes = Some(buf);
+            return Some(job);
+        }
         let len = u64::from(count) * 64;
         let Some(copy) = crate::shadow::find(at, len).filter(|c| c.left(at) >= len) else {
             return refuse(Refusal::NoCopy);
@@ -2899,35 +2927,19 @@ fn job_from_header(dest: u64, hdr: Result<Header, Refusal>) -> Option<Job> {
         COPIES.with(|c| c.borrow_mut().push((copy, at, len)));
         return Some(job);
     }
-    let n = count.min(MOST_GEOMETRIES) as usize;
-    let bulk = if crate::perf_flags::opt_rt_opt() {
-        let mut buf = vec![0u8; n * 56];
-        if read_bytes(at, &mut buf) {
-            RT_OPT_STATS[RT_OPT_ONE_READ_BULK].fetch_add(1, Ordering::Relaxed);
-            Some(buf)
-        } else {
-            RT_OPT_STATS[RT_OPT_ONE_READ_FALLBACK].fetch_add(1, Ordering::Relaxed);
-            None
-        }
-    } else {
-        None
+    let described_list = match describe_geometries(at, count, array_of_pointers, 0) {
+        Ok(list) => list,
+        Err(r) => return refuse(r),
     };
     let mut copies = Vec::new();
-    for i in 0..n {
-        let described = match &bulk {
-            Some(buf) => {
-                let raw: [u8; 56] = buf[i * 56..(i + 1) * 56].try_into().unwrap();
-                describe_from_bytes(&raw, 0)
-            }
-            None => describe(at + i as u64 * 56, 0),
-        };
-        match described.and_then(|d| geometry_from_described(d, &mut copies)) {
+    for d in described_list {
+        match geometry_from_described(d, &mut copies) {
             Ok((g, decode, positions, transform, seen)) => {
                 if let Some((source, triangles, swap)) = decode {
                     job.decodes.push((job.geometries.len(), source, triangles, swap));
                 }
                 if let Some((source, stride)) = positions {
-                    // SAFETY: triangle descriptions (`geometry` makes only those).
+                    // SAFETY: `positions` is only returned for `TRIANGLES`.
                     let vertices = unsafe { g.Anonymous.Triangles.VertexCount };
                     job.positions.push((job.geometries.len(), source, vertices, stride));
                 }
@@ -2949,8 +2961,10 @@ fn job_from_header(dest: u64, hdr: Result<Header, Refusal>) -> Option<Job> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct GeomKey {
+    /// 0 = Triangles, 1 = Procedural AABBs.
+    geom_type: u8,
     flags: u8,
-    /// bit 0 = transform != 0, bit 1 = index buffer present, bit 2 = vertex buffer present.
+    /// bit 0 = transform != 0, bit 1 = index buffer present, bit 2 = vertex/AABB buffer present.
     presence: u8,
     index_format: i32,
     vertex_format: i32,
@@ -2962,9 +2976,24 @@ struct GeomKey {
 impl GeomKey {
     #[inline]
     fn from_desc(d: &D3D12_RAYTRACING_GEOMETRY_DESC, has_tf: bool, has_ib: bool, has_vb: bool) -> Self {
-        // SAFETY: triangle descriptions (`describe` makes only those).
+        if d.Type == D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS {
+            // SAFETY: checked `d.Type == PROCEDURAL_PRIMITIVE_AABBS`.
+            let a = unsafe { d.Anonymous.AABBs };
+            return Self {
+                geom_type: 1,
+                flags: d.Flags.0 as u8,
+                presence: u8::from(has_vb),
+                index_format: 0,
+                vertex_format: 0,
+                index_count: 0,
+                vertex_count: a.AABBCount.min(u64::from(u32::MAX)) as u32,
+                stride: a.AABBs.StrideInBytes,
+            };
+        }
+        // SAFETY: `d.Type == TRIANGLES`.
         let t = unsafe { d.Anonymous.Triangles };
         Self {
+            geom_type: 0,
             flags: d.Flags.0 as u8,
             presence: u8::from(has_tf) | (u8::from(has_ib) << 1) | (u8::from(has_vb) << 2),
             index_format: t.IndexFormat.0,
@@ -2991,6 +3020,7 @@ impl PrebuildKey {
         let len = geoms.len();
         if len <= 4 {
             let zero = GeomKey {
+                geom_type: 0,
                 flags: 0,
                 presence: 0,
                 index_format: 0,
@@ -3057,7 +3087,12 @@ fn size_job(ready: &Ready, job: &mut Job) {
             eff_flags,
             job.count,
             job.geometries.iter().enumerate().map(|(idx, g)| {
-                // SAFETY: triangle descriptions (`describe` makes only those).
+                if g.Type == D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS {
+                    // SAFETY: checked `g.Type == PROCEDURAL_PRIMITIVE_AABBS`.
+                    let has_vb = unsafe { g.Anonymous.AABBs.AABBs.StartAddress != 0 };
+                    return GeomKey::from_desc(g, false, false, has_vb);
+                }
+                // SAFETY: `g.Type == TRIANGLES`.
                 let t = unsafe { g.Anonymous.Triangles };
                 let has_tf = job.transforms.iter().any(|x| x.0 == idx);
                 let has_ib = t.IndexBuffer != 0 || job.decodes.iter().any(|x| x.0 == idx);
@@ -3135,13 +3170,14 @@ type Seen = ();
 const MOST_GEOMETRIES: u32 = 1 << 16;
 
 /// The 24-byte D3D12 inputs at `at` (type, flags, count, layout, pointer) as the host takes
-/// them: the level, the D3D12 build flags (the title's bits above them dropped), the count, the
-/// title address of the instance or geometry descriptions. A layout other than an array is
-/// refused (with descriptions to read).
+/// them: the level, the D3D12 build flags (the title's bits above them dropped), the count,
+/// whether the layout is `ARRAY_OF_POINTERS` (layout 1), and the title address of the instance
+/// or geometry descriptions (or pointer array). Layouts above 1 are refused (with count > 0).
 struct Header {
     top: bool,
     flags: u32,
     count: u32,
+    array_of_pointers: bool,
     descs: u64,
 }
 
@@ -3151,10 +3187,16 @@ fn header_from_bytes(b: &[u8; 24]) -> Result<Header, Refusal> {
     let count = le_u32(b, 8);
     let layout = le_u32(b, 12);
     let descs = le_u64(b, 16);
-    if count > 0 && layout != 0 {
+    if count > 0 && layout > 1 {
         return Err(Refusal::Layout);
     }
-    Ok(Header { top: kind == 0, flags: flags & 0x3F, count, descs })
+    Ok(Header {
+        top: kind == 0,
+        flags: flags & 0x3F,
+        count,
+        array_of_pointers: count > 0 && layout == 1,
+        descs,
+    })
 }
 
 fn header(at: u64) -> Result<Header, Refusal> {
@@ -3170,45 +3212,146 @@ fn header(at: u64) -> Result<Header, Refusal> {
     else {
         return Err(Refusal::Unreadable);
     };
-    if count > 0 && layout != 0 {
+    if count > 0 && layout > 1 {
         return Err(Refusal::Layout);
     }
-    Ok(Header { top: kind == 0, flags: flags & 0x3F, count, descs })
+    Ok(Header {
+        top: kind == 0,
+        flags: flags & 0x3F,
+        count,
+        array_of_pointers: count > 0 && layout == 1,
+        descs,
+    })
+}
+
+/// Reads `count` (clamped to `MOST_GEOMETRIES`) 64-bit element pointers for `ARRAY_OF_POINTERS`.
+fn read_pointer_array(at: u64, count: u32) -> Option<Vec<u64>> {
+    let n = count.min(MOST_GEOMETRIES) as usize;
+    let mut ptrs = Vec::with_capacity(n);
+    if crate::perf_flags::opt_rt_opt() {
+        let mut buf = vec![0u8; n * 8];
+        if !read_bytes(at, &mut buf) {
+            return None;
+        }
+        for i in 0..n {
+            ptrs.push(le_u64(&buf, i * 8));
+        }
+    } else {
+        for i in 0..n {
+            ptrs.push(read::<u64>(at + i as u64 * 8)?);
+        }
+    }
+    Some(ptrs)
+}
+
+/// Reads and translates `count` geometry descriptions from either `ARRAY` or `ARRAY_OF_POINTERS`.
+fn describe_geometries(at: u64, count: u32, array_of_pointers: bool, stand_in: u64) -> Result<Vec<Described>, Refusal> {
+    let n = count.min(MOST_GEOMETRIES) as usize;
+    let mut out = Vec::with_capacity(n);
+    if array_of_pointers {
+        let ptrs = read_pointer_array(at, count).ok_or(Refusal::Unreadable)?;
+        for ptr in ptrs {
+            if ptr == 0 {
+                return Err(Refusal::Unreadable);
+            }
+            out.push(describe(ptr, stand_in)?);
+        }
+        return Ok(out);
+    }
+    let bulk = if crate::perf_flags::opt_rt_opt() {
+        let mut buf = vec![0u8; n * 56];
+        if read_bytes(at, &mut buf) {
+            RT_OPT_STATS[RT_OPT_ONE_READ_BULK].fetch_add(1, Ordering::Relaxed);
+            Some(buf)
+        } else {
+            RT_OPT_STATS[RT_OPT_ONE_READ_FALLBACK].fetch_add(1, Ordering::Relaxed);
+            None
+        }
+    } else {
+        None
+    };
+    for i in 0..n {
+        let d = match &bulk {
+            Some(buf) => {
+                let raw: [u8; 56] = buf[i * 56..(i + 1) * 56].try_into().unwrap();
+                describe_from_bytes(&raw, stand_in)?
+            }
+            None => describe(at + i as u64 * 56, stand_in)?,
+        };
+        out.push(d);
+    }
+    Ok(out)
+}
+
+/// Kind-specific fields of a [`Described`] geometry description.
+enum DescribedKind {
+    Triangles {
+        /// The title's index and vertex formats, the description's transform field (an address, or
+        /// at a prebuild a marker: 0 none, else one), index and vertex counts, index and vertex
+        /// buffers (title addresses), stride (the low 15 bits), corner swap (stride bit 15).
+        index_format: u32,
+        vertex_format: u32,
+        transform: u64,
+        indices: u32,
+        vertices: u32,
+        ib: u64,
+        vb: u64,
+        stride: u64,
+        swap: bool,
+    },
+    Aabbs {
+        count: u64,
+        addr: u64,
+        stride: u64,
+    },
 }
 
 /// A geometry description as the host builds it, from its 56 bytes alone ([`describe`]), and
 /// the title's side of it that the build reads buffers by.
 struct Described {
     desc: D3D12_RAYTRACING_GEOMETRY_DESC,
-    /// The title's index and vertex formats, the description's transform field (an address, or
-    /// at a prebuild a marker: 0 none, else one), index and vertex counts, index and vertex
-    /// buffers (title addresses), stride (the low 15 bits), corner swap (stride bit 15).
-    index_format: u32,
-    vertex_format: u32,
-    transform: u64,
-    indices: u32,
-    vertices: u32,
-    ib: u64,
-    vb: u64,
-    stride: u64,
-    swap: bool,
+    kind: DescribedKind,
 }
 
-/// The geometry description (56 bytes: type, flags, transform, index format, vertex format,
-/// index count, vertex count, index buffer, vertex buffer, stride) at `g` in host form, reading
-/// no buffer: what the build takes ([`geometry`] sets its addresses) and the prebuild sizes
-/// ([`prebuild`]), so that the title is told the sizes of what the host builds. The host's
-/// formats: format 16 (quantised positions) decoded to R32G32B32_FLOAT with a stride of 12,
-/// the packed index format 53 decoded to R16_UINT, three indices a triangle (what the title
-/// tells its prebuilds: 57 and that count). D3D12's prebuild may look at whether an address is
-/// null and at nothing behind it: each address the build will have (a transform where the
-/// field is not 0, an index buffer where there is an index format, a vertex buffer where there
-/// are vertices) is `stand_in` here, the others 0.
+/// The geometry description (56 bytes) at `g` in host form, reading no buffer: supports
+/// triangles (type 0, including console quantised vertex format 16 and packed index format 53)
+/// and procedural AABBs (type 1, `D3D12_RAYTRACING_GEOMETRY_AABBS_DESC`). Unknown geometry types
+/// return `Refusal::Procedural`.
 fn describe_from_bytes(b: &[u8; 56], stand_in: u64) -> Result<Described, Refusal> {
-    if le_u32(b, 0) != 0 {
+    let geom_type = le_u32(b, 0);
+    let flags = le_u32(b, 4);
+    if geom_type == 1 {
+        let aabb_count = le_u64(b, 8);
+        let aabb_addr = le_u64(b, 16);
+        let aabb_stride = le_u64(b, 24);
+        if aabb_count > 0 && (aabb_stride < 24 || !aabb_stride.is_multiple_of(8)) {
+            return Err(Refusal::Alignment);
+        }
+        let desc = D3D12_RAYTRACING_GEOMETRY_DESC {
+            Type: D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS,
+            Flags: D3D12_RAYTRACING_GEOMETRY_FLAGS(flags as i32 & 3),
+            Anonymous: D3D12_RAYTRACING_GEOMETRY_DESC_0 {
+                AABBs: D3D12_RAYTRACING_GEOMETRY_AABBS_DESC {
+                    AABBCount: aabb_count,
+                    AABBs: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE {
+                        StartAddress: if aabb_count > 0 { stand_in } else { 0 },
+                        StrideInBytes: aabb_stride,
+                    },
+                },
+            },
+        };
+        return Ok(Described {
+            desc,
+            kind: DescribedKind::Aabbs {
+                count: aabb_count,
+                addr: aabb_addr,
+                stride: aabb_stride,
+            },
+        });
+    }
+    if geom_type != 0 {
         return Err(Refusal::Procedural);
     }
-    let flags = le_u32(b, 4);
     let transform = le_u64(b, 8);
     let index_format = le_u32(b, 16);
     let vertex_format = le_u32(b, 20);
@@ -3253,65 +3396,28 @@ fn describe_from_bytes(b: &[u8; 56], stand_in: u64) -> Result<Described, Refusal
             },
         },
     };
-    Ok(Described { desc, index_format, vertex_format, transform, indices, vertices, ib, vb, stride, swap })
+    Ok(Described {
+        desc,
+        kind: DescribedKind::Triangles {
+            index_format,
+            vertex_format,
+            transform,
+            indices,
+            vertices,
+            ib,
+            vb,
+            stride,
+            swap,
+        },
+    })
 }
 
 fn describe(g: u64, stand_in: u64) -> Result<Described, Refusal> {
-    if crate::perf_flags::opt_rt_opt() {
-        let mut buf = [0u8; 56];
-        if !read_bytes(g, &mut buf) {
-            return Err(Refusal::Unreadable);
-        }
-        return describe_from_bytes(&buf, stand_in);
+    let mut buf = [0u8; 56];
+    if !read_bytes(g, &mut buf) {
+        return Err(Refusal::Unreadable);
     }
-    let r = |at: u64| read::<u32>(at).ok_or(Refusal::Unreadable);
-    let r64 = |at: u64| read::<u64>(at).ok_or(Refusal::Unreadable);
-    if r(g)? != 0 {
-        return Err(Refusal::Procedural);
-    }
-    let flags = r(g + 4)?;
-    let transform = r64(g + 8)?;
-    let (index_format, vertex_format) = (r(g + 16)?, r(g + 20)?);
-    let (indices, vertices) = (r(g + 24)?, r(g + 28)?);
-    let (ib, vb) = (r64(g + 32)?, r64(g + 40)?);
-    let stride_word = r64(g + 48)?;
-    // The console's stride is the low 15 bits; bit 15 swaps corners 0 and 2 of a packed
-    // index buffer's triangles.
-    let stride = stride_word & 0x7FFF;
-    let swap = stride_word & 0x8000 != 0;
-    let comp = component(vertex_format).ok_or(Refusal::VertexFormat)?;
-    if vertices > 0 && stride % comp != 0 {
-        return Err(Refusal::Alignment);
-    }
-    // What the build reads: the decoded positions of format 16, else the title's vertices.
-    let (vertex_host, stride_host) =
-        if vertex_format == 16 { (DXGI_FORMAT_R32G32B32_FLOAT, 12) } else { (DXGI_FORMAT(vertex_format as i32), stride) };
-    let (index_host, count_host) = match index_format {
-        0 => (DXGI_FORMAT_UNKNOWN, indices),
-        57 | 42 => (DXGI_FORMAT(index_format as i32), indices),
-        53 => (DXGI_FORMAT_R16_UINT, indices / 3 * 3),
-        _ => return Err(Refusal::IndexFormat),
-    };
-    let present = |yes: bool| if yes { stand_in } else { 0 };
-    let desc = D3D12_RAYTRACING_GEOMETRY_DESC {
-        Type: D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES,
-        Flags: D3D12_RAYTRACING_GEOMETRY_FLAGS(flags as i32 & 3),
-        Anonymous: D3D12_RAYTRACING_GEOMETRY_DESC_0 {
-            Triangles: D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC {
-                Transform3x4: present(transform != 0),
-                IndexFormat: index_host,
-                VertexFormat: vertex_host,
-                IndexCount: count_host,
-                VertexCount: vertices,
-                IndexBuffer: present(index_format != 0),
-                VertexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE {
-                    StartAddress: present(vertices > 0),
-                    StrideInBytes: stride_host,
-                },
-            },
-        },
-    };
-    Ok(Described { desc, index_format, vertex_format, transform, indices, vertices, ib, vb, stride, swap })
+    describe_from_bytes(&buf, stand_in)
 }
 
 /// Effective D3D12 acceleration-structure build flags: when `fast_dynamic_blas` is active,
@@ -3388,33 +3494,14 @@ pub(crate) fn prebuild(inputs: u64, stream: u64) -> Option<[u64; 3]> {
     let stand_in = unsafe { ready.empty.GetGPUVirtualAddress() };
     let use_opt = crate::perf_flags::opt_rt_opt();
     let sized = header(inputs).and_then(|h| {
-        let mut geometries = Vec::new();
-        if !h.top && h.count > 0 {
-            let n = h.count.min(MOST_GEOMETRIES) as usize;
-            let bulk = if use_opt {
-                let mut buf = vec![0u8; n * 56];
-                if read_bytes(h.descs, &mut buf) {
-                    RT_OPT_STATS[RT_OPT_ONE_READ_BULK].fetch_add(1, Ordering::Relaxed);
-                    Some(buf)
-                } else {
-                    RT_OPT_STATS[RT_OPT_ONE_READ_FALLBACK].fetch_add(1, Ordering::Relaxed);
-                    None
-                }
-            } else {
-                None
-            };
-            geometries.reserve(n);
-            for i in 0..n {
-                let d = match &bulk {
-                    Some(buf) => {
-                        let raw: [u8; 56] = buf[i * 56..(i + 1) * 56].try_into().unwrap();
-                        describe_from_bytes(&raw, stand_in)?
-                    }
-                    None => describe(h.descs + i as u64 * 56, stand_in)?,
-                };
-                geometries.push(d.desc);
-            }
-        }
+        let geometries: Vec<D3D12_RAYTRACING_GEOMETRY_DESC> = if !h.top && h.count > 0 {
+            describe_geometries(h.descs, h.count, h.array_of_pointers, stand_in)?
+                .into_iter()
+                .map(|d| d.desc)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let eff_flags = effective_build_flags(
             h.top,
             h.flags,
@@ -3426,7 +3513,12 @@ pub(crate) fn prebuild(inputs: u64, stream: u64) -> Option<[u64; 3]> {
                 eff_flags,
                 h.count,
                 geometries.iter().map(|g| {
-                    // SAFETY: triangle descriptions (`describe` makes only those).
+                    if g.Type == D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS {
+                        // SAFETY: checked `g.Type == PROCEDURAL_PRIMITIVE_AABBS`.
+                        let has_vb = unsafe { g.Anonymous.AABBs.AABBs.StartAddress != 0 };
+                        return GeomKey::from_desc(g, false, false, has_vb);
+                    }
+                    // SAFETY: `g.Type == TRIANGLES`.
                     let t = unsafe { g.Anonymous.Triangles };
                     GeomKey::from_desc(
                         g,
@@ -3495,9 +3587,6 @@ fn geometry_from_described(
     ),
     Refusal,
 > {
-    let Described { mut desc, index_format, vertex_format, transform, indices, vertices, ib, vb, stride, swap } =
-        described;
-    let comp = component(vertex_format).ok_or(Refusal::VertexFormat)?;
     let mut copy_of = |at: u64, len: u64| -> Result<u64, Refusal> {
         let c = crate::shadow::find(at, len).ok_or(Refusal::NoCopy)?;
         if c.left(at) < len {
@@ -3507,6 +3596,43 @@ fn geometry_from_described(
         copies.push((c, at, len));
         Ok(gpu)
     };
+    let Described { mut desc, kind } = described;
+    let (index_format, vertex_format, transform, indices, vertices, ib, vb, stride, swap) = match kind {
+        DescribedKind::Aabbs { count, addr, stride } => {
+            let gpu = if count > 0 {
+                let len = count
+                    .saturating_sub(1)
+                    .checked_mul(stride)
+                    .and_then(|v| v.checked_add(24))
+                    .ok_or(Refusal::Alignment)?;
+                let addr_gpu = copy_of(addr, len)?;
+                if !addr_gpu.is_multiple_of(8) {
+                    return Err(Refusal::Alignment);
+                }
+                addr_gpu
+            } else {
+                0
+            };
+            desc.Anonymous.AABBs.AABBs.StartAddress = gpu;
+            #[cfg(feature = "diagnostics")]
+            let seen = Source::default();
+            #[cfg(not(feature = "diagnostics"))]
+            let seen = ();
+            return Ok((desc, None, None, None, seen));
+        }
+        DescribedKind::Triangles {
+            index_format,
+            vertex_format,
+            transform,
+            indices,
+            vertices,
+            ib,
+            vb,
+            stride,
+            swap,
+        } => (index_format, vertex_format, transform, indices, vertices, ib, vb, stride, swap),
+    };
+    let comp = component(vertex_format).ok_or(Refusal::VertexFormat)?;
     // The title's bytes now: it wrote them before the call and does not again while the
     // record is in use ([`Job::transforms`]).
     let transform_bytes = if transform != 0 {
@@ -3783,7 +3909,16 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
         if job.top {
             job.array = instance_array(job);
         }
-        let Some((source, bias)) = job.instances else { continue };
+        let (source, bias) = if let Some((source, bias)) = job.instances {
+            (source, bias)
+        } else if let Some(ref bytes) = job.instance_bytes {
+            let Some((gpu, data)) = l.scratch(bytes.len() as u64) else { continue };
+            // SAFETY: `bytes.len()` upload memory held by `l`.
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len()) };
+            (gpu, 0)
+        } else {
+            continue;
+        };
         let Some(array) = job.array.clone() else {
             // No room for its instance array: the top level gets no host structure.
             continue;
@@ -4092,7 +4227,23 @@ fn record_jobs(ready: &Ready, l: &HostList, mut jobs: Vec<Job>, rehydrate: bool)
                     .iter()
                     .enumerate()
                     .map(|(g, d)| {
-                        // SAFETY: triangle descriptions (`geometry` makes only those).
+                        if d.Type == D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS {
+                            // SAFETY: checked `d.Type == PROCEDURAL_PRIMITIVE_AABBS`.
+                            let a = unsafe { d.Anonymous.AABBs };
+                            return Geometry {
+                                vertex_format: 0,
+                                stride: a.AABBs.StrideInBytes,
+                                vertices: a.AABBCount.min(u64::from(u32::MAX)) as u32,
+                                index_format: 0,
+                                indices: 0,
+                                transform: false,
+                                packed: false,
+                                quantised: false,
+                                opaque: d.Flags.0 & 1 != 0,
+                                source: job.sources[g],
+                            };
+                        }
+                        // SAFETY: `d.Type == TRIANGLES`.
                         let t = unsafe { d.Anonymous.Triangles };
                         Geometry {
                             vertex_format: t.VertexFormat.0 as u32,
@@ -4371,32 +4522,46 @@ fn write_copies(copies: &Copies, l: &HostList, jobs: &[Job], writes: &[(usize, A
         let mut first = 0u32;
         for (g, d) in job.geometries.iter().enumerate() {
             let triangles = triangles_of(d);
-            // SAFETY: triangle descriptions (`geometry` makes only those).
-            let t = unsafe { d.Anonymous.Triangles };
-            let index_size = match t.IndexFormat {
-                DXGI_FORMAT_R16_UINT => 2,
-                DXGI_FORMAT_R32_UINT => 4,
-                _ => 0,
-            };
+            let (vertex_format, stride_bytes, vertex_count, transform_addr, index_addr, vertex_addr, index_size) =
+                if d.Type == D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES {
+                    // SAFETY: checked `d.Type == TRIANGLES`.
+                    let t = unsafe { d.Anonymous.Triangles };
+                    let idx_sz = match t.IndexFormat {
+                        DXGI_FORMAT_R16_UINT => 2,
+                        DXGI_FORMAT_R32_UINT => 4,
+                        _ => 0,
+                    };
+                    (
+                        t.VertexFormat.0 as u32,
+                        t.VertexBuffer.StrideInBytes as u32,
+                        t.VertexCount,
+                        t.Transform3x4,
+                        t.IndexBuffer,
+                        t.VertexBuffer.StartAddress,
+                        idx_sz,
+                    )
+                } else {
+                    (0, 0, 0, 0, 0, 0, 0)
+                };
             // (a view nothing reads, where a geometry has no such buffer: the vertices', or the
             // pool's)
-            let any = if t.VertexBuffer.StartAddress != 0 { t.VertexBuffer.StartAddress } else { copies.gpu };
+            let any = if vertex_addr != 0 { vertex_addr } else { copies.gpu };
             let (vb, vbias) = align(any);
-            let (ib, ibias) = align(if index_size != 0 && t.IndexBuffer != 0 { t.IndexBuffer } else { any });
-            let (tf, tbias) = align(if t.Transform3x4 != 0 { t.Transform3x4 } else { any });
+            let (ib, ibias) = align(if index_size != 0 && index_addr != 0 { index_addr } else { any });
+            let (tf, tbias) = align(if transform_addr != 0 { transform_addr } else { any });
             let groups = triangles.div_ceil(64).clamp(1, MOST_GROUPS);
             let constants = [
                 triangles,
                 first,
                 g as u32,
                 geometries,
-                t.VertexFormat.0 as u32,
-                t.VertexBuffer.StrideInBytes as u32,
-                t.VertexCount,
+                vertex_format,
+                stride_bytes,
+                vertex_count,
                 vbias,
                 index_size,
                 ibias,
-                u32::from(t.Transform3x4 != 0),
+                u32::from(transform_addr != 0),
                 tbias,
                 groups * 64,
                 0,
@@ -4828,7 +4993,7 @@ struct Geometry {
 /// Where a geometry's triangles are in title memory, as its build named them: what the report
 /// needs to read one triangle again.
 #[cfg(feature = "diagnostics")]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Source {
     vertices_at: u64,
     indices_at: u64,
@@ -5926,12 +6091,16 @@ mod live_parts_tests {
         hb[16..24].copy_from_slice(&0x1234_5678_9abc_def0u64.to_le_bytes());
         let h = header_from_bytes(&hb).expect("valid top header");
         assert!(h.top);
+        assert!(!h.array_of_pointers);
         assert_eq!(h.flags, 0x15);
         assert_eq!(h.count, 42);
         assert_eq!(h.descs, 0x1234_5678_9abc_def0);
 
-        // Non-zero layout with count > 0 is refused.
+        // Layout 1 (`ARRAY_OF_POINTERS`) is accepted; layout >= 2 is refused.
         hb[12..16].copy_from_slice(&1u32.to_le_bytes());
+        let h_ptr = header_from_bytes(&hb).expect("valid array-of-pointers header");
+        assert!(h_ptr.array_of_pointers);
+        hb[12..16].copy_from_slice(&2u32.to_le_bytes());
         assert_eq!(header_from_bytes(&hb).err(), Some(Refusal::Layout));
 
         // Format 16 quantised vertices + format 53 packed indices with bit-15 swap.
@@ -5947,10 +6116,15 @@ mod live_parts_tests {
         gb[40..48].copy_from_slice(&0x3000u64.to_le_bytes()); // vb
         gb[48..56].copy_from_slice(&(0x8000u64 | 8u64).to_le_bytes()); // stride 8 | swap
         let d = describe_from_bytes(&gb, 0xDEAD).expect("valid quantised/packed geometry");
-        assert!(d.swap);
-        assert_eq!(d.stride, 8);
-        assert_eq!(d.index_format, 53);
-        assert_eq!(d.vertex_format, 16);
+        match d.kind {
+            DescribedKind::Triangles { swap, stride, index_format, vertex_format, .. } => {
+                assert!(swap);
+                assert_eq!(stride, 8);
+                assert_eq!(index_format, 53);
+                assert_eq!(vertex_format, 16);
+            }
+            DescribedKind::Aabbs { .. } => panic!("expected triangles"),
+        }
         unsafe {
             let t = d.desc.Anonymous.Triangles;
             assert_eq!(t.Transform3x4, 0xDEAD);
@@ -5962,9 +6136,30 @@ mod live_parts_tests {
             assert_eq!(t.VertexBuffer.StartAddress, 0xDEAD);
         }
 
-        // Procedural geometry is refused.
-        gb[0..4].copy_from_slice(&1u32.to_le_bytes());
-        assert_eq!(describe_from_bytes(&gb, 0xDEAD).err(), Some(Refusal::Procedural));
+        // Procedural AABB geometry (type 1) is accepted; bad stride or unknown type is refused.
+        let mut ab = [0u8; 56];
+        ab[0..4].copy_from_slice(&1u32.to_le_bytes()); // PROCEDURAL_PRIMITIVE_AABBS
+        ab[4..8].copy_from_slice(&1u32.to_le_bytes()); // OPAQUE
+        ab[8..16].copy_from_slice(&4u64.to_le_bytes()); // AABBCount
+        ab[16..24].copy_from_slice(&0x4000u64.to_le_bytes()); // AABBs.StartAddress
+        ab[24..32].copy_from_slice(&24u64.to_le_bytes()); // AABBs.StrideInBytes
+        let aabb = describe_from_bytes(&ab, 0xDEAD).expect("valid procedural AABB geometry");
+        assert_eq!(aabb.desc.Type, D3D12_RAYTRACING_GEOMETRY_TYPE_PROCEDURAL_PRIMITIVE_AABBS);
+        assert_eq!(triangles_of(&aabb.desc), 0);
+        unsafe {
+            let a = aabb.desc.Anonymous.AABBs;
+            assert_eq!(a.AABBCount, 4);
+            assert_eq!(a.AABBs.StrideInBytes, 24);
+            assert_eq!(a.AABBs.StartAddress, 0xDEAD);
+        }
+        assert_ne!(
+            GeomKey::from_desc(&aabb.desc, false, false, true),
+            GeomKey::from_desc(&d.desc, true, true, true)
+        );
+        ab[24..32].copy_from_slice(&20u64.to_le_bytes()); // < 24 and not multiple of 8
+        assert_eq!(describe_from_bytes(&ab, 0xDEAD).err(), Some(Refusal::Alignment));
+        ab[0..4].copy_from_slice(&2u32.to_le_bytes()); // unknown geometry type
+        assert_eq!(describe_from_bytes(&ab, 0xDEAD).err(), Some(Refusal::Procedural));
         // Unaligned stride for format 6 (comp = 4) is refused.
         gb[0..4].copy_from_slice(&0u32.to_le_bytes());
         gb[20..24].copy_from_slice(&6u32.to_le_bytes());
@@ -5984,6 +6179,7 @@ mod live_parts_tests {
         assert_ne!(top_a, top_d);
 
         let g1 = GeomKey {
+            geom_type: 0,
             flags: 1,
             presence: 0b110,
             index_format: DXGI_FORMAT_R16_UINT.0,
