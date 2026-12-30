@@ -78,6 +78,12 @@ const FENCE_WAIT_CHOICES: &[(&str, &str)] = &[
 
 const GPU_DEBUG_CHOICES: &[(&str, &str)] = &[("off", "off"), ("on", "on")];
 
+const BENCH_MODE_CHOICES: &[(&str, i32, &str)] = &[
+    ("PortWatch X 4K", run_info::EXIT_BENCHMARK_PORTWATCH_X, "--benchmark-portwatch-x"),
+    ("PortWatch S 1080p", run_info::EXIT_BENCHMARK_PORTWATCH_S, "--benchmark-portwatch-s"),
+    ("My Settings", run_info::EXIT_BENCHMARK, "--benchmark"),
+];
+
 #[derive(Clone, Debug)]
 struct IniDraft {
     profile: String,
@@ -110,6 +116,7 @@ struct RunMenu {
     note: Option<String>,
     restart_armed: bool,
     bench_armed: bool,
+    bench_mode_idx: usize,
     dirty_restart: bool,
     draft: IniDraft,
 }
@@ -127,6 +134,7 @@ impl Default for RunMenu {
             note: None,
             restart_armed: false,
             bench_armed: false,
+            bench_mode_idx: 0,
             dirty_restart: false,
             draft: IniDraft::default(),
         }
@@ -386,14 +394,15 @@ fn request_restart() {
     }
 }
 
-fn request_benchmark() {
+fn request_benchmark(mode_idx: usize) {
+    let (_, exit_code, cli_flag) = BENCH_MODE_CHOICES[mode_idx % BENCH_MODE_CHOICES.len()];
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     if run_info::launcher_managed() {
-        println!("run_menu       requesting launcher benchmark");
+        println!("run_menu       requesting launcher benchmark ({cli_flag})");
         let _ = std::io::stdout().flush();
         crate::modules::gameinput::shutdown();
-        std::process::exit(run_info::EXIT_BENCHMARK);
+        std::process::exit(exit_code);
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(root) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent())
@@ -401,11 +410,11 @@ fn request_benchmark() {
         let launch_exe = root.join("launch.exe");
         if launch_exe.is_file()
             && std::process::Command::new(&launch_exe)
-                .arg("--benchmark")
+                .arg(cli_flag)
                 .spawn()
                 .is_ok()
         {
-            println!("run_menu       started {}", launch_exe.display());
+            println!("run_menu       started {} {cli_flag}", launch_exe.display());
             let _ = std::io::stdout().flush();
             crate::modules::gameinput::shutdown();
             std::process::exit(0);
@@ -498,8 +507,13 @@ fn render(m: &RunMenu) -> Panel {
     } else {
         "[Enter]"
     };
-    let bench_label = "Run Benchmark (VIrage)".to_owned();
-    let bench_val = if m.bench_armed { "[Enter again!]" } else { "[Enter]" };
+    let bench_label = "Benchmark (VIrage)".to_owned();
+    let bench_mode_name = BENCH_MODE_CHOICES[m.bench_mode_idx % BENCH_MODE_CHOICES.len()].0;
+    let bench_val = if m.bench_armed {
+        format!("{bench_mode_name} [Enter!]")
+    } else {
+        format!("< {bench_mode_name} >")
+    };
 
     let active = run_info::active_summary();
 
@@ -700,15 +714,20 @@ fn handle_action(m: &mut RunMenu, act: u32, now: Instant) -> bool {
             }
         }
         ROW_BENCHMARK => {
-            if act & CONFIRM != 0 {
+            if act & (LEFT | RIGHT) != 0 {
+                m.bench_mode_idx = cycle_index(BENCH_MODE_CHOICES.len(), m.bench_mode_idx, dir);
+                m.bench_armed = false;
+                m.note = None;
+            } else if act & CONFIRM != 0 {
                 if !m.bench_armed {
                     m.bench_armed = true;
                     m.restart_armed = false;
-                    m.note = Some(
-                        "Press Enter again to launch Fresh Benchmark (saves untouched)".to_owned(),
-                    );
+                    let name = BENCH_MODE_CHOICES[m.bench_mode_idx % BENCH_MODE_CHOICES.len()].0;
+                    m.note = Some(format!(
+                        "Press Enter again for isolated {name} (gameplay settings untouched)"
+                    ));
                 } else {
-                    request_benchmark();
+                    request_benchmark(m.bench_mode_idx);
                 }
             }
         }

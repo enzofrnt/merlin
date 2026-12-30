@@ -127,6 +127,153 @@ use std::process::{Command, Stdio};
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const EXIT_RELAUNCH: i32 = 75;
 const EXIT_BENCHMARK: i32 = 76;
+const EXIT_BENCHMARK_PORTWATCH_X: i32 = 77;
+const EXIT_BENCHMARK_PORTWATCH_S: i32 = 78;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum BenchProfile {
+    Custom,
+    PortWatchSeriesX,
+    PortWatchSeriesS,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum BenchUpscaler {
+    Auto,
+    Fsr,
+    Xess,
+    Dlss,
+    Native,
+}
+
+impl BenchUpscaler {
+    fn from_arg(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto" | "default" => Some(Self::Auto),
+            "fsr" => Some(Self::Fsr),
+            "xess" => Some(Self::Xess),
+            "dlss" => Some(Self::Dlss),
+            "native" | "off" | "taau" | "title" => Some(Self::Native),
+            _ => None,
+        }
+    }
+
+    fn resolve(self, user_upscaler: &str, hw: &hw_detect::HardwareReport) -> Self {
+        match self {
+            Self::Auto => match user_upscaler.trim().to_ascii_lowercase().as_str() {
+                "fsr" => Self::Fsr,
+                "xess" => Self::Xess,
+                "dlss" if hw.gpu.vendor.is_nvidia() => Self::Dlss,
+                "off" => Self::Native,
+                _ => {
+                    if hw.gpu.vendor.is_nvidia() {
+                        Self::Dlss
+                    } else if hw.gpu.vendor.is_intel() {
+                        Self::Xess
+                    } else {
+                        Self::Fsr
+                    }
+                }
+            },
+            explicit => explicit,
+        }
+    }
+}
+
+fn stage_isolated_benchmark_settings(
+    root: &Path,
+    runner_dir: &Path,
+    iso_data_dir: &Path,
+    profile: BenchProfile,
+    upscaler_choice: BenchUpscaler,
+    hw: &hw_detect::HardwareReport,
+) -> Result<(), String> {
+    let user_settings_path = runner_dir.join("data").join("7952987A").join("settings.ini");
+    let iso_settings_path = iso_data_dir.join("7952987A").join("settings.ini");
+    if let Some(parent) = iso_settings_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+    }
+
+    match profile {
+        BenchProfile::Custom => {
+            if user_settings_path.is_file() {
+                fs::copy(&user_settings_path, &iso_settings_path)
+                    .map_err(|e| format!("Failed to stage isolated settings.ini: {e}"))?;
+            } else {
+                fs::write(&iso_settings_path, "[picture]\r\nframe_generation = off\r\n")
+                    .map_err(|e| format!("Failed to write isolated settings.ini: {e}"))?;
+            }
+            // VIrage and PortWatch require Frame Generation OFF for measured runs.
+            upsert_ini_key(&iso_settings_path, "frame_generation", "off");
+        }
+        BenchProfile::PortWatchSeriesX | BenchProfile::PortWatchSeriesS => {
+            let template_name = if profile == BenchProfile::PortWatchSeriesS {
+                "settings-series-s.ini"
+            } else {
+                "settings-series-x-true.ini"
+            };
+            let preset_src = root.join("presets").join(template_name);
+            let fallback_src = root.join("presets").join("settings-series-x-true.ini");
+            if preset_src.is_file() {
+                fs::copy(&preset_src, &iso_settings_path)
+                    .map_err(|e| format!("Failed to stage {}: {e}", preset_src.display()))?;
+            } else if fallback_src.is_file() {
+                fs::copy(&fallback_src, &iso_settings_path)
+                    .map_err(|e| format!("Failed to stage {}: {e}", fallback_src.display()))?;
+            } else {
+                fs::write(&iso_settings_path, "[picture]\r\n\r\n[untested]\r\n")
+                    .map_err(|e| format!("Failed to create isolated settings.ini: {e}"))?;
+            }
+
+            let user_opts = parse_options(&user_settings_path);
+            let user_up = opt(&user_opts, "upscaler", "default");
+            let resolved_up = upscaler_choice.resolve(user_up, hw);
+
+            let (res, rt_shadows) = if profile == BenchProfile::PortWatchSeriesX {
+                ("3840x2160", "ultra")
+            } else {
+                ("1920x1080", "low")
+            };
+
+            upsert_ini_key(&iso_settings_path, "resolution", res);
+            upsert_ini_key(&iso_settings_path, "frame_rate", "60");
+            upsert_ini_key(&iso_settings_path, "borderless", "on");
+            upsert_ini_key(&iso_settings_path, "frame_generation", "off");
+            upsert_ini_key(&iso_settings_path, "upscaler_sharpening", "off");
+            upsert_ini_key(&iso_settings_path, "texture_detail", "full");
+            upsert_ini_key(&iso_settings_path, "motion_blur", "off");
+            upsert_ini_key(&iso_settings_path, "scaling_mode", "2/3");
+            upsert_ini_key(&iso_settings_path, "taa", "default");
+            upsert_ini_key(&iso_settings_path, "global_illumination_quality", "medium");
+            upsert_ini_key(&iso_settings_path, "rt_directional_shadows", rt_shadows);
+            upsert_ini_key(&iso_settings_path, "rt_local_shadows", rt_shadows);
+            upsert_ini_key(&iso_settings_path, "rt_dynamic_shadows", "on");
+
+            match resolved_up {
+                BenchUpscaler::Fsr => {
+                    upsert_ini_key(&iso_settings_path, "upscaler", "fsr");
+                    upsert_ini_key(&iso_settings_path, "upscaler_mode", "quality");
+                }
+                BenchUpscaler::Xess => {
+                    // MERLIN maps `upscaler = xess` + `upscaler_mode = quality` (0.667 / 1.50x)
+                    // directly to Intel XeSS SDK `UltraQuality` (2560x1440 -> 3840x2160, 1280x720 -> 1920x1080).
+                    upsert_ini_key(&iso_settings_path, "upscaler", "xess");
+                    upsert_ini_key(&iso_settings_path, "upscaler_mode", "quality");
+                }
+                BenchUpscaler::Dlss => {
+                    upsert_ini_key(&iso_settings_path, "upscaler", "dlss");
+                    upsert_ini_key(&iso_settings_path, "upscaler_mode", "quality");
+                }
+                BenchUpscaler::Native | BenchUpscaler::Auto => {
+                    upsert_ini_key(&iso_settings_path, "upscaler", "off");
+                    upsert_ini_key(&iso_settings_path, "upscaler_mode", "quality");
+                }
+            }
+        }
+    }
+    Ok(())
+}
 const MB_OK: u32 = 0x0000_0000;
 const MB_YESNO: u32 = 0x0000_0004;
 const MB_ICONERROR: u32 = 0x0000_0010;
@@ -448,9 +595,12 @@ fn apply_options_env(
 }
 
 fn run_virage_benchmark(
+    root: &Path,
     runner_dir: &Path,
     merlin_exe: &Path,
     game_exe: &Path,
+    bench_profile: BenchProfile,
+    bench_upscaler: BenchUpscaler,
     reference_track: bool,
     cli_console: Option<bool>,
 ) -> Result<(i32, String), String> {
@@ -499,10 +649,12 @@ fn run_virage_benchmark(
     };
     let run_dir = runner_dir.join("benchmarks").join(utc_stamp());
     let iso_mods = run_dir.join("mods");
+    let iso_data_dir = run_dir.join("data");
     let series_dir = run_dir.join("series");
     let metrics_dir = series_dir.join("metrics");
     let shots_dir = run_dir.join("screenshots");
     fs::create_dir_all(&iso_mods).map_err(|e| format!("Failed to create {}: {e}", iso_mods.display()))?;
+    fs::create_dir_all(&iso_data_dir).map_err(|e| format!("Failed to create {}: {e}", iso_data_dir.display()))?;
     fs::create_dir_all(&metrics_dir).map_err(|e| format!("Failed to create {}: {e}", metrics_dir.display()))?;
     fs::create_dir_all(&shots_dir).map_err(|e| format!("Failed to create {}: {e}", shots_dir.display()))?;
 
@@ -524,24 +676,36 @@ fn run_virage_benchmark(
         }
     }
     let hw = hw_detect::detect_hardware();
+    stage_isolated_benchmark_settings(
+        root,
+        runner_dir,
+        &iso_data_dir,
+        bench_profile,
+        bench_upscaler,
+        &hw,
+    )?;
     let caps = caps_from_hw(&hw);
     let opts = parse_options(&runner_dir.join("options.ini"));
-    let safeguards_on = matches!(opt(&opts, "safeguards", "off"), "1" | "on" | "true" | "enabled");
+    let is_portwatch = bench_profile != BenchProfile::Custom;
+    let safeguards_on = !is_portwatch
+        && matches!(opt(&opts, "safeguards", "off"), "1" | "on" | "true" | "enabled");
     let profile = matches!(opt(&opts, "profile", "off"), "on" | "1" | "true");
-    let card_budget_mb = opt(&opts, "card_budget", "default")
-        .parse::<u64>()
-        .ok()
-        .filter(|&mb| mb > 0);
-    let stream_budget_mb = opt(&opts, "stream_budget", "default")
-        .parse::<u64>()
-        .ok()
-        .filter(|&mb| mb > 0);
-    let series_s = match cli_console {
-        Some(v) => v,
-        None => match opt(&opts, "console", "default") {
-            "series-s" | "seriess" | "s" => true,
-            "series-x" | "seriesx" | "x" => false,
-            _ => card_budget_mb.is_some_and(|mb| mb <= 6_500) || hw.prefer_series_s(),
+    let card_budget_mb = (!is_portwatch)
+        .then(|| opt(&opts, "card_budget", "default").parse::<u64>().ok().filter(|&mb| mb > 0))
+        .flatten();
+    let stream_budget_mb = (!is_portwatch)
+        .then(|| opt(&opts, "stream_budget", "default").parse::<u64>().ok().filter(|&mb| mb > 0))
+        .flatten();
+    let series_s = match bench_profile {
+        BenchProfile::PortWatchSeriesX => false,
+        BenchProfile::PortWatchSeriesS => true,
+        BenchProfile::Custom => match cli_console {
+            Some(v) => v,
+            None => match opt(&opts, "console", "default") {
+                "series-s" | "seriess" | "s" => true,
+                "series-x" | "seriesx" | "x" => false,
+                _ => card_budget_mb.is_some_and(|mb| mb <= 6_500) || hw.prefer_series_s(),
+            },
         },
     };
     let clamp = safeguards::clamp_runtime_request(
@@ -566,13 +730,38 @@ fn run_virage_benchmark(
         safeguards_on,
         profile,
     );
+    // Point MERLIN_DATA_DIR at the isolated benchmark copy so user gameplay settings & saves stay untouched.
+    cmd.env("MERLIN_DATA_DIR", &iso_data_dir);
     cmd.env("MERLIN_MODS_DIR", &iso_mods);
+    // Rule-compliant peak benchmark hygiene: disable Frame Gen, disable DRED debug overhead,
+    // keep lossless PREFER_FAST_TRACE RT BVHs, and free ~900 MB of post-preload DXIL RAM.
+    cmd.env_remove("MERLIN_XESS_FG");
+    cmd.env_remove("MERLIN_D3D12_DRED");
+    cmd.env("MERLIN_OPT_TLAS_FAST_BUILD", "0");
+    cmd.env("MERLIN_PURGE_DXIL", "1");
+    if is_portwatch {
+        cmd.env("MERLIN_SAFEGUARDS", "off");
+        cmd.env_remove("MERLIN_TEXTURE_FILTERING");
+        cmd.env_remove("MERLIN_RAM_BUDGET_MB");
+        cmd.env_remove("MERLIN_FRAME_RATE");
+    }
     // VIrage v1.0.1 launcher contract env vars (+ post-run verified snapshots & MERLIN full-HUD interval shots).
     cmd.env("VIRAGE_AUTO", "1");
     cmd.env("VIRAGE_EXIT", "1");
     cmd.env("VIRAGE_SNAPSHOTS", "1");
     cmd.env("VIRAGE_ROUTE", track_rel);
     cmd.env("VIRAGE_SERIES_DIR", &series_dir);
+    if reference_track {
+        match bench_profile {
+            BenchProfile::PortWatchSeriesX => {
+                cmd.env("VIRAGE_PRESET", "portwatch-series-x");
+            }
+            BenchProfile::PortWatchSeriesS => {
+                cmd.env("VIRAGE_PRESET", "portwatch-series-s");
+            }
+            BenchProfile::Custom => {}
+        }
+    }
     cmd.env("BENCHMARK_RUN_DIR", &run_dir);
     cmd.env("BENCHMARK_METRICS_DIR", &metrics_dir);
     cmd.env("BENCHMARK_PORT_MANIFEST", series_dir.join("port.json"));
@@ -887,20 +1076,63 @@ fn run() -> Result<(i32, String), String> {
     let mut intro = false;
     let mut cli_benchmark = false;
     let mut cli_benchmark_ref = false;
-    for arg in env::args().skip(1) {
-        match arg.to_ascii_lowercase().as_str() {
+    let mut cli_bench_profile = BenchProfile::Custom;
+    let mut cli_bench_upscaler = BenchUpscaler::Auto;
+    let raw_args: Vec<String> = env::args().skip(1).collect();
+    let mut i = 0;
+    while i < raw_args.len() {
+        let lower = raw_args[i].to_ascii_lowercase();
+        if let Some(val) = lower.strip_prefix("--bench-upscaler=") {
+            if let Some(u) = BenchUpscaler::from_arg(val) {
+                cli_bench_upscaler = u;
+            }
+            i += 1;
+            continue;
+        }
+        match lower.as_str() {
             "--series-s" | "-seriess" | "-s" => cli_console = Some(true),
             "--series-x" | "-seriesx" | "-x" => cli_console = Some(false),
             "--profile" | "-profile" | "-p" => cli_profile = Some(true),
             "--no-profile" | "-no-profile" => cli_profile = Some(false),
             "--intro" | "-intro" | "-i" => intro = true,
-            "--benchmark" | "-benchmark" | "-b" => cli_benchmark = true,
+            "--benchmark" | "-benchmark" | "-b" => {
+                cli_benchmark = true;
+                cli_bench_profile = BenchProfile::Custom;
+            }
             "--benchmark-reference" | "--benchmark-ref" => {
                 cli_benchmark = true;
                 cli_benchmark_ref = true;
+                cli_bench_profile = BenchProfile::Custom;
+            }
+            "--benchmark-portwatch-x" | "--bench-pw-x" => {
+                cli_benchmark = true;
+                cli_bench_profile = BenchProfile::PortWatchSeriesX;
+            }
+            "--benchmark-portwatch-x-ref" | "--bench-pw-x-ref" => {
+                cli_benchmark = true;
+                cli_benchmark_ref = true;
+                cli_bench_profile = BenchProfile::PortWatchSeriesX;
+            }
+            "--benchmark-portwatch-s" | "--bench-pw-s" => {
+                cli_benchmark = true;
+                cli_bench_profile = BenchProfile::PortWatchSeriesS;
+            }
+            "--benchmark-portwatch-s-ref" | "--bench-pw-s-ref" => {
+                cli_benchmark = true;
+                cli_benchmark_ref = true;
+                cli_bench_profile = BenchProfile::PortWatchSeriesS;
+            }
+            "--bench-upscaler" => {
+                if let Some(next) = raw_args.get(i + 1)
+                    && let Some(u) = BenchUpscaler::from_arg(next)
+                {
+                    cli_bench_upscaler = u;
+                    i += 1;
+                }
             }
             _ => {}
         }
+        i += 1;
     }
 
     let exe = env::current_exe().map_err(|e| format!("Failed to resolve launcher path: {e}"))?;
@@ -917,7 +1149,16 @@ fn run() -> Result<(i32, String), String> {
     }
 
     if cli_benchmark {
-        return run_virage_benchmark(&runner_dir, &merlin_exe, &game_exe, cli_benchmark_ref, cli_console);
+        return run_virage_benchmark(
+            root,
+            &runner_dir,
+            &merlin_exe,
+            &game_exe,
+            cli_bench_profile,
+            cli_bench_upscaler,
+            cli_benchmark_ref,
+            cli_console,
+        );
     }
 
     let cache_dir = runner_dir.join("cache");
@@ -1055,8 +1296,25 @@ fn run() -> Result<(i32, String), String> {
         continue;
     }
 
-    if code == EXIT_BENCHMARK {
-        return run_virage_benchmark(&runner_dir, &merlin_exe, &game_exe, false, Some(series_s));
+    if matches!(
+        code,
+        EXIT_BENCHMARK | EXIT_BENCHMARK_PORTWATCH_X | EXIT_BENCHMARK_PORTWATCH_S
+    ) {
+        let bp = match code {
+            EXIT_BENCHMARK_PORTWATCH_X => BenchProfile::PortWatchSeriesX,
+            EXIT_BENCHMARK_PORTWATCH_S => BenchProfile::PortWatchSeriesS,
+            _ => BenchProfile::Custom,
+        };
+        return run_virage_benchmark(
+            root,
+            &runner_dir,
+            &merlin_exe,
+            &game_exe,
+            bp,
+            BenchUpscaler::Auto,
+            false,
+            Some(series_s),
+        );
     }
 
     return Ok((code, log_name));
@@ -1079,5 +1337,62 @@ fn main() {
             show_error("MERLIN Launcher", &msg);
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod bench_isolation_tests {
+    use super::*;
+
+    #[test]
+    fn isolated_portwatch_presets_stage_clean_settings_without_touching_user_file() {
+        let tmp = std::env::temp_dir().join(format!("merlin_bench_iso_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let runner_dir = tmp.join("runner");
+        let user_set = runner_dir.join("data").join("7952987A").join("settings.ini");
+        fs::create_dir_all(user_set.parent().unwrap()).unwrap();
+        let original_user = "[picture]\r\nresolution = 1664x936\r\nupscaler = xess\r\nframe_generation = 2x\r\n";
+        fs::write(&user_set, original_user).unwrap();
+
+        let hw = hw_detect::detect_hardware();
+        let iso_x = tmp.join("run_x").join("data");
+        stage_isolated_benchmark_settings(
+            &tmp,
+            &runner_dir,
+            &iso_x,
+            BenchProfile::PortWatchSeriesX,
+            BenchUpscaler::Auto,
+            &hw,
+        )
+        .unwrap();
+        let x_opts = parse_options(&iso_x.join("7952987A").join("settings.ini"));
+        assert_eq!(opt(&x_opts, "resolution", ""), "3840x2160");
+        assert_eq!(opt(&x_opts, "upscaler", ""), "xess");
+        assert_eq!(opt(&x_opts, "upscaler_mode", ""), "quality");
+        assert_eq!(opt(&x_opts, "frame_generation", ""), "off");
+        assert_eq!(opt(&x_opts, "motion_blur", ""), "off");
+        assert_eq!(opt(&x_opts, "rt_directional_shadows", ""), "ultra");
+        assert_eq!(opt(&x_opts, "rt_local_shadows", ""), "ultra");
+
+        let iso_s = tmp.join("run_s").join("data");
+        stage_isolated_benchmark_settings(
+            &tmp,
+            &runner_dir,
+            &iso_s,
+            BenchProfile::PortWatchSeriesS,
+            BenchUpscaler::Native,
+            &hw,
+        )
+        .unwrap();
+        let s_opts = parse_options(&iso_s.join("7952987A").join("settings.ini"));
+        assert_eq!(opt(&s_opts, "resolution", ""), "1920x1080");
+        assert_eq!(opt(&s_opts, "upscaler", ""), "off");
+        assert_eq!(opt(&s_opts, "scaling_mode", ""), "2/3");
+        assert_eq!(opt(&s_opts, "rt_directional_shadows", ""), "low");
+        assert_eq!(opt(&s_opts, "rt_local_shadows", ""), "low");
+
+        // User's gameplay settings.ini is 100% untouched.
+        assert_eq!(fs::read_to_string(&user_set).unwrap(), original_user);
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

@@ -287,7 +287,7 @@ mod sampler {
     use super::{BUSY, COPIED, Ordering, PRESENTS, Size, TOGGLES, session_id, toggles};
     use crate::hostmem::{Place, Pool};
 
-    const COLUMNS: u16 = 32;
+    const COLUMNS: u16 = 34;
     fn graph(columns: u16) -> usize {
         usize::from(columns) * 4
     }
@@ -415,6 +415,8 @@ mod sampler {
         scratch: Vec<f32>,
         rt: Seen,
         upscales: Seen,
+        last_drawn: u64,
+        world_batches: u8,
     }
 
     impl MediumWorker {
@@ -429,12 +431,26 @@ mod sampler {
                 scratch: Vec::with_capacity(4096),
                 rt: Seen::new(crate::rt::activity().0),
                 upscales: Seen::new(crate::dlss::last_upscale().0),
+                last_drawn: crate::draw::drawn(),
+                world_batches: 0,
             }
         }
 
         fn ingest(&mut self, batch: MediumBatch) -> Instant {
             if batch.session != self.session {
                 *self = Self::new(batch.session);
+            }
+            let drawn = crate::draw::drawn();
+            let draws_delta = drawn.saturating_sub(std::mem::replace(&mut self.last_drawn, drawn));
+            if self.world_batches < 5 && draws_delta >= 500 {
+                self.world_batches += 1;
+                if self.world_batches == 5 {
+                    // Drop boot & world-entry loading stalls after ~2 s in the live 3D world
+                    // so 1% / 0.1% / longest reflect actual gameplay & benchmark frame pacing.
+                    self.times.clear();
+                    self.minute.clear();
+                    self.minute_ms = 0.0;
+                }
             }
             for ms in batch.samples {
                 self.times.push_back(ms);
@@ -979,11 +995,31 @@ mod sampler {
             } else {
                 let (out_w, out_h) = super::super::last_output();
                 if out_w > 0 && out_h > 0 {
-                    rows.push(line(
-                        merlin_core::i18n::text("perf.resolution"),
-                        format!("{out_w}x{out_h}"),
-                        Tone::Value,
-                    ));
+                    if let Some((num, den)) = super::super::title_scale()
+                        && num != den
+                    {
+                        let rw = ((u64::from(out_w) * u64::from(num) + u64::from(den) / 2)
+                            / u64::from(den)) as u32;
+                        let rh = ((u64::from(out_h) * u64::from(num) + u64::from(den) / 2)
+                            / u64::from(den)) as u32;
+                        let ratio = f64::from(den) / f64::from(num);
+                        rows.push(line(
+                            merlin_core::i18n::text("perf.mode"),
+                            format!("{num}/{den} {ratio:.2}x"),
+                            Tone::Value,
+                        ));
+                        rows.push(line(
+                            merlin_core::i18n::text("perf.resolution"),
+                            format!("{rw}x{rh} > {out_w}x{out_h}"),
+                            Tone::Value,
+                        ));
+                    } else {
+                        rows.push(line(
+                            merlin_core::i18n::text("perf.resolution"),
+                            format!("{out_w}x{out_h}"),
+                            Tone::Value,
+                        ));
+                    }
                 }
             }
 

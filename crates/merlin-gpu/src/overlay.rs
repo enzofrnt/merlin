@@ -198,6 +198,23 @@ pub(crate) fn note_output(width: u32, height: u32) {
     }
 }
 
+/// Active title internal render scale fraction (`num / den`, e.g. `2 / 3` or `1 / 1`),
+/// updated whenever the title's settings block applies `scaling_mode`.
+static TITLE_SCALE: AtomicU64 = AtomicU64::new(0);
+
+pub fn note_title_scale(num: u32, den: u32) {
+    if num > 0 && den > 0 {
+        TITLE_SCALE.store((u64::from(num) << 32) | u64::from(den), Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn title_scale() -> Option<(u32, u32)> {
+    match TITLE_SCALE.load(Ordering::Relaxed) {
+        0 => None,
+        v => Some(((v >> 32) as u32, v as u32)),
+    }
+}
+
 static SLOTS: [Slot; 4] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 4];
 static NOTICE_UNTIL: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 /// Whether any panel shows: the one thing the present reads while none does.

@@ -1192,6 +1192,15 @@ pub unsafe fn applying(block: *mut u8) {
         let Some(was) = (unsafe { get(block, o.def.target) }) else {
             continue;
         };
+        if o.def.key == "scaling_mode" {
+            let idx = o.written().unwrap_or(was) as usize;
+            if let Some(choice) = o.def.choices.get(idx)
+                && let Some((a, b)) = choice.text.split_once('/')
+                && let (Ok(num), Ok(den)) = (a.parse::<u32>(), b.parse::<u32>())
+            {
+                merlin_gpu::overlay::note_title_scale(num, den);
+            }
+        }
         if first {
             own.push((o.def.key, o.number(was)));
         }

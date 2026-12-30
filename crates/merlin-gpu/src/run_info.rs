@@ -13,6 +13,8 @@ pub const EXIT_RELAUNCH: i32 = 75;
 /// Exit code returned to `launch.exe` when the user chooses "Run Benchmark (VIrage)"
 /// in the F9 Run Menu, handing off cleanly to `launch.exe --benchmark`.
 pub const EXIT_BENCHMARK: i32 = 76;
+pub const EXIT_BENCHMARK_PORTWATCH_X: i32 = 77;
+pub const EXIT_BENCHMARK_PORTWATCH_S: i32 = 78;
 
 static MARKERS: AtomicU32 = AtomicU32::new(0);
 

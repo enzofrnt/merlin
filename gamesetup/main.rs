@@ -912,6 +912,16 @@ const ID_BTN_APPLY: i32 = 241;
 const ID_BTN_CLOSE: i32 = 242;
 const ID_BTN_CANCEL: i32 = 243;
 const ID_BTN_BENCHMARK: i32 = 244;
+const ID_CB_BENCH_MODE: i32 = 245;
+
+const CHOICES_BENCH_MODE: &[(&str, &str)] = &[
+    ("--benchmark-portwatch-x", "PortWatch X 4K (Quick 60s)"),
+    ("--benchmark-portwatch-s", "PortWatch S 1080p (Quick 60s)"),
+    ("--benchmark-portwatch-x-ref", "PortWatch X 4K (7-Pass Track)"),
+    ("--benchmark-portwatch-s-ref", "PortWatch S 1080p (7-Pass Track)"),
+    ("--benchmark", "My Settings — Custom (Quick 60s)"),
+    ("--benchmark-reference", "My Settings — Custom (7-Pass Track)"),
+];
 
 fn dirty_bit(id: i32) -> Option<u32> {
     match id {
@@ -1941,7 +1951,10 @@ fn render_ui_from_state(hwnd: Hwnd, ui: &UiState) {
     let is_dirty = dirty_mask != 0;
     set_visible(hwnd, ID_BTN_APPLY, is_dirty);
     set_visible(hwnd, ID_BTN_CANCEL, is_dirty);
+    set_visible(hwnd, ID_CB_BENCH_MODE, !is_dirty);
+    set_visible(hwnd, ID_BTN_BENCHMARK, !is_dirty);
     set_enabled(hwnd, ID_BTN_LAUNCH, !is_dirty);
+    set_enabled(hwnd, ID_CB_BENCH_MODE, !is_dirty);
     set_enabled(hwnd, ID_BTN_BENCHMARK, !is_dirty);
 
     // Repaint tracked controls whenever dirty bits changed or on any state refresh.
@@ -2219,16 +2232,27 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                     SS_NOPREFIX, 0, 16, 548, 850, 18, ID_LBL_STATUS, ui.font_regular,
                 );
 
-                // Bottom bar left: Safeguards + VIrage Benchmark button
+                // Bottom bar left: Safeguards + isolated VIrage Benchmark preset selector & button
                 make_child(
-                    hwnd, hinst, "BUTTON", "Safeguards (VRAM/RAM protection)",
+                    hwnd, hinst, "BUTTON", "Safeguards (VRAM/RAM)",
                     WS_TABSTOP | BS_AUTOCHECKBOX, 0,
-                    16, 579, 224, 24, ID_CHK_SAFEGUARDS, ui.font_regular,
+                    16, 579, 204, 24, ID_CHK_SAFEGUARDS, ui.font_regular,
                 );
+                let h_bench_cb = make_ownerdraw_combo(
+                    hwnd, hinst, 224, 578, 256, ID_CB_BENCH_MODE, ui.font_regular,
+                );
+                if !h_bench_cb.is_null() {
+                    for (_, label) in CHOICES_BENCH_MODE {
+                        let w = to_wide(label);
+                        SendMessageW(h_bench_cb, CB_ADDSTRING, 0, w.as_ptr() as Lparam);
+                    }
+                    let default_idx: usize = if ui.hw.prefer_series_s() { 1 } else { 0 };
+                    SendMessageW(h_bench_cb, CB_SETCURSEL, default_idx, 0);
+                }
                 make_child(
                     hwnd, hinst, "BUTTON", "Benchmark (VIrage)",
                     WS_TABSTOP | BS_PUSHBUTTON, 0,
-                    248, 574, 152, 34, ID_BTN_BENCHMARK, ui.font_regular,
+                    486, 574, 174, 34, ID_BTN_BENCHMARK, ui.font_regular,
                 );
 
                 let attr_y = if ui.hw.gpu.vendor.is_nvidia() { 638 } else { 614 };
@@ -2336,6 +2360,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
             let Some(ui) = UI.get() else { return 0 };
 
             if notify == CBN_SELCHANGE {
+                if id == ID_CB_BENCH_MODE {
+                    return 0;
+                }
                 let caps = caps_from_hw(&ui.hw);
                 let changed = {
                     let mut st = ui.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2482,14 +2509,20 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                         unsafe { MessageBoxW(hwnd, m.as_ptr(), t.as_ptr(), MB_OK | MB_ICONERROR); }
                         return 0;
                     }
-                    let m = to_wide("Powered by VIrage (GPL-3.0-or-later)\nhttps://github.com/VIrage-bench/VIrage\n\nRun the quick city_60s benchmark (~1.5 min)?\n(Click No to run the full virage-reference suite, ~25 min.)");
-                    let t = to_wide("MERLIN — Benchmark (VIrage)");
-                    let quick = unsafe { MessageBoxW(hwnd, m.as_ptr(), t.as_ptr(), 0x0000_0003 | 0x0000_0040) }; // MB_YESNOCANCEL | MB_ICONINFORMATION
-                    let arg = match quick {
-                        6 => "--benchmark",           // IDYES
-                        7 => "--benchmark-reference", // IDNO
-                        _ => return 0,                // IDCANCEL
+                    let sel_idx = unsafe {
+                        let cb = GetDlgItem(hwnd, ID_CB_BENCH_MODE);
+                        if cb.is_null() {
+                            0usize
+                        } else {
+                            let s = SendMessageW(cb, CB_GETCURSEL, 0, 0);
+                            if s >= 0 && (s as usize) < CHOICES_BENCH_MODE.len() {
+                                s as usize
+                            } else {
+                                0usize
+                            }
+                        }
                     };
+                    let arg = CHOICES_BENCH_MODE[sel_idx].0;
                     match Command::new(&launcher).arg(arg).current_dir(&ui.root).spawn() {
                         Ok(_) => unsafe {
                             DestroyWindow(hwnd);
