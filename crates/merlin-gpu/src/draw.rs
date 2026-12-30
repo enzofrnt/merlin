@@ -1759,15 +1759,26 @@ pub(crate) fn take_frame() -> Vec<String> {
     std::mem::take(&mut *FRAME.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+static DROPPED_TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Draws, mesh dispatches and dispatches recorded but not run on the host
 /// (no host pipeline) since the last call.
 pub(crate) fn take_dropped() -> u64 {
-    DROPPED.swap(0, Ordering::Relaxed)
+    let now = DROPPED.load(Ordering::Relaxed);
+    let prev = DROPPED_TAKEN.swap(now, Ordering::Relaxed);
+    now.saturating_sub(prev)
+}
+
+/// Cumulative monotonic count of draws and dispatches dropped without a host pipeline.
+pub(crate) fn total_dropped() -> u64 {
+    DROPPED.load(Ordering::Relaxed)
 }
 
 /// Draws and dispatches dropped since the last [`take_dropped`].
 pub(crate) fn dropped_now() -> u64 {
-    DROPPED.load(Ordering::Relaxed)
+    DROPPED
+        .load(Ordering::Relaxed)
+        .saturating_sub(DROPPED_TAKEN.load(Ordering::Relaxed))
 }
 /// A root SRV's dynamic slot in a list, and the host copy it shows.
 type RootSlot = (u32, Option<std::sync::Arc<crate::shadow::Shadow>>);

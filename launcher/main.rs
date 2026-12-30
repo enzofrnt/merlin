@@ -570,6 +570,15 @@ fn run_virage_benchmark(
     cmd.env("BENCHMARK_METRICS_DIR", &metrics_dir);
     cmd.env("BENCHMARK_PORT_MANIFEST", series_dir.join("port.json"));
 
+    let log_path = run_dir.join("merlin.log");
+    let err_path = run_dir.join("merlin.err");
+    let stdout_file = File::create(&log_path)
+        .map_err(|e| format!("Failed to open {}: {e}", log_path.display()))?;
+    let stderr_file = File::create(&err_path)
+        .map_err(|e| format!("Failed to open {}: {e}", err_path.display()))?;
+    cmd.stdout(Stdio::from(stdout_file));
+    cmd.stderr(Stdio::from(stderr_file));
+
     cmd.arg("run").arg(game_exe).arg("--execute");
     if clamp.console_series_s {
         cmd.arg("--console").arg("series-s");
@@ -580,11 +589,20 @@ fn run_virage_benchmark(
     if let Some(cb) = clamp.card_budget_mb {
         cmd.arg("--card-budget").arg(cb.to_string());
     }
-    cmd.arg("--").arg("-skipToIIS");
 
     let status = cmd
         .status()
         .map_err(|e| format!("Failed to start {}: {e}", merlin_exe.display()))?;
+    if let Ok(mut ef) = File::open(&err_path)
+        && let Ok(mut of) = OpenOptions::new().append(true).open(&log_path)
+    {
+        let _ = io::copy(&mut ef, &mut of);
+        let _ = of.flush();
+    }
+    let _ = fs::remove_file(&err_path);
+    let logs_dir = runner_dir.join("logs");
+    let _ = fs::create_dir_all(&logs_dir);
+    let _ = fs::copy(&log_path, logs_dir.join("play.log"));
     let code = status.code().unwrap_or(1);
 
     let mut failures = Vec::new();
