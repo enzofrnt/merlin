@@ -350,57 +350,6 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             _ => None,
         },
         Target::SunShadowSharpness => crate::sunreach::parse_sharpness(&text),
-        Target::HdrTonemap { field: 0 } => {
-            let t = text.trim().to_ascii_lowercase();
-            if t.is_empty() {
-                None
-            } else if t == "off" {
-                Some(-1.0)
-            } else {
-                merlin_gpu::tonemap::tone_mapper_of(&t)
-                    .map(f64::from)
-                    .or_else(|| t.parse::<f64>().ok().filter(|v| (-1.0..=6.0).contains(v)))
-            }
-        }
-        Target::HdrTonemap { field: 1 } => match text.trim() {
-            t if t.eq_ignore_ascii_case("display") || t == "0" => Some(0.0),
-            t => t.parse::<f64>().ok().filter(|v| v.is_finite() && (0.0..=10000.0).contains(v)),
-        },
-        Target::HdrTonemap { field: 2 } => {
-            text.trim().parse::<f64>().ok().filter(|v| v.is_finite() && (40.0..=1000.0).contains(v))
-        }
-        Target::HdrTonemap { field: 4 } => {
-            text.trim().parse::<f64>().ok().filter(|v| v.is_finite() && (0.05..=8.0).contains(v))
-        }
-        Target::HdrTonemap { field: 10 | 11 | 12 | 20 | 21 | 22 } => {
-            text.trim().parse::<f64>().ok().filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
-        }
-        Target::HdrTonemap { field: 13 | 14 } => {
-            text.trim().parse::<f64>().ok().filter(|v| v.is_finite() && (0.0..=2.0).contains(v))
-        }
-        Target::HdrTonemap { field: 16 } => {
-            text.trim().parse::<f64>().ok().filter(|v| v.is_finite() && (1.0..=500.0).contains(v))
-        }
-        Target::HdrTonemap { field: 17 } => match text.trim().to_ascii_lowercase().as_str() {
-            "none" | "0" => Some(0.0),
-            "2.2" | "1" => Some(1.0),
-            "2.4" | "2" => Some(2.0),
-            _ => None,
-        },
-        Target::HdrTonemap { field: 18 } => match text.trim().to_ascii_lowercase().as_str() {
-            "oklab" | "0" => Some(0.0),
-            "ictcp" | "1" => Some(1.0),
-            "dtucs" | "darktable" | "2" => Some(2.0),
-            _ => None,
-        },
-        Target::HdrTonemap { field: 19 | 23 } => match text.trim().to_ascii_lowercase().as_str() {
-            "off" | "0" | "false" | "no" => Some(0.0),
-            "on" | "1" | "true" | "yes" => Some(1.0),
-            _ => None,
-        },
-        Target::HdrTonemap { .. } => {
-            text.trim().parse::<f64>().ok().filter(|v| v.is_finite() && (0.0..=4.0).contains(v))
-        }
         Target::Language => {
             let trimmed = text.trim();
             if trimmed.eq_ignore_ascii_case("auto") || trimmed.eq_ignore_ascii_case("system") {
@@ -455,11 +404,6 @@ fn env_values(s: &Setting) -> String {
         Target::NvapiCvv => "on, off, 1, 0, true, false, yes, no".to_owned(),
         Target::Dof | Target::RainFix => "on, off, 1, 0, true, false, yes, no".to_owned(),
         Target::SunShadowSharpness => format!("{}, or 100 to 2000", names()),
-        Target::HdrTonemap { field: 0 } => format!("{}, or -1 to 6", names()),
-        Target::HdrTonemap { field: 1 } => "display, or 100 to 10000".to_owned(),
-        Target::HdrTonemap { field: 2 } => "40 to 1000".to_owned(),
-        Target::HdrTonemap { field: 17 | 18 | 19 | 23 } => names(),
-        Target::HdrTonemap { .. } => format!("{}, or a number in range", names()),
         Target::Language => format!("auto, system, {}", names()),
     }
 }
@@ -490,7 +434,6 @@ fn ours(target: Target, value: Option<f64>) {
         Target::SunShadowSharpness => crate::sunreach::ask(value),
         Target::Dof => merlin_gpu::dof::set_enabled(value.is_none_or(|v| v >= 0.5)),
         Target::RainFix => set_rain_fix(value.map(|v| v >= 0.5)),
-        Target::HdrTonemap { field } => merlin_gpu::tonemap::ask(field, value),
         Target::Language => {
             const LANG_TAGS: [&str; 11] =
                 ["en", "de", "fr", "pl", "tr", "zh-CN", "zh-TW", "es", "pt-BR", "ru", "it"];
@@ -548,7 +491,6 @@ fn ours_status(target: Target) -> String {
         Target::NvapiCvv => merlin_gpu::nvapi::status(),
         Target::SunShadowSharpness => crate::sunreach::status(),
         Target::Dof | Target::RainFix => String::new(),
-        Target::HdrTonemap { .. } => merlin_gpu::tonemap::status(),
         Target::Language | Target::FirstPerson | Target::Field { .. } | Target::OutputSize { .. } => String::new(),
     }
 }
@@ -824,7 +766,7 @@ pub fn load(path: PathBuf) {
     for e in file.entries() {
         // Read by `xbox run` before the title starts, or retired legacy keys kept in older presets.
         if LAYER_KEYS.contains(&e.key)
-            || matches!(e.key, "borderless" | "antilag2")
+            || e.key == "borderless"
         {
             continue;
         }
@@ -1163,7 +1105,6 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::SunShadowSharpness
             | Target::Dof
             | Target::RainFix
-            | Target::HdrTonemap { .. }
             | Target::Language => None,
         }
     }
@@ -1224,7 +1165,6 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::SunShadowSharpness
             | Target::Dof
             | Target::RainFix
-            | Target::HdrTonemap { .. }
             | Target::Language => {}
         }
     }
@@ -1850,7 +1790,6 @@ mod tests {
                         | Target::Sharpening
                         | Target::Exposure
                         | Target::SunShadowSharpness
-                        | Target::HdrTonemap { field: 1 | 2 }
                 );
                 if named {
                     assert!(

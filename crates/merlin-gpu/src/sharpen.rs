@@ -1,13 +1,12 @@
 //! Sharpening of the upscaled picture, one strength for whichever upscaler
 //! answers the title's: FSR sharpens with its own RCAS in its dispatch; DLSS
-//! and XeSS have no sharpening pass of their own, so an NVIDIA Image Scaling
-//! (NIS), AMD CAS, or AMD RCAS compute pass runs on their output.
+//! and XeSS have no sharpening pass of their own, so an AMD RCAS or AMD CAS
+//! compute pass runs on their output.
 //!
 //! With `MERLIN_SHARPEN_DIRECT` (on by default), Super Resolution writes directly
 //! into our scratch texture (`aim`) and the sharpener writes straight into the
 //! title's output (`record_aimed`), eliminating the intermediate full-screen
-//! copy. When `MERLIN_SHARPENER=cas` or `MERLIN_SHARPENER=rcas`, AMD CAS/RCAS
-//! replaces NIS in the same pass and root signature.
+//! copy. `MERLIN_SHARPENER=cas` selects AMD CAS; default is AMD RCAS.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -56,7 +55,7 @@ fn filled(desc: &D3D12_RESOURCE_DESC, upscale: [u32; 2]) -> bool {
         && desc.Height == upscale[1]
 }
 
-/// Which sharpener: `cas`, `rcas`, or NIS (default).
+/// Which sharpener: `cas` or `rcas` (default).
 pub const SHARPENER: &str = "MERLIN_SHARPENER";
 
 const CAS: &str = include_str!("sharpen/cas.hlsl");
@@ -66,25 +65,22 @@ const CAS_GROUP: u32 = 8;
 /// Sharpening filter run on DLSS/XeSS output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sharpener {
-    Nis = 0,
+    Rcas = 0,
     Cas = 1,
-    Rcas = 2,
 }
 
 impl Sharpener {
     fn named(value: &str) -> Sharpener {
         match value.trim().to_ascii_lowercase().as_str() {
             "cas" => Sharpener::Cas,
-            "rcas" => Sharpener::Rcas,
-            _ => Sharpener::Nis,
+            _ => Sharpener::Rcas,
         }
     }
 
     fn of(n: u8) -> Sharpener {
         match n {
             1 => Sharpener::Cas,
-            2 => Sharpener::Rcas,
-            _ => Sharpener::Nis,
+            _ => Sharpener::Rcas,
         }
     }
 }
@@ -92,7 +88,7 @@ impl Sharpener {
 fn sharpener_cell() -> &'static AtomicU8 {
     static CELL: OnceLock<AtomicU8> = OnceLock::new();
     CELL.get_or_init(|| {
-        AtomicU8::new(std::env::var(SHARPENER).map_or(Sharpener::Nis, |v| Sharpener::named(&v)) as u8)
+        AtomicU8::new(std::env::var(SHARPENER).map_or(Sharpener::Rcas, |v| Sharpener::named(&v)) as u8)
     })
 }
 
@@ -123,17 +119,13 @@ fn kind(sharpener: Sharpener, hdr: bool) -> usize {
 fn first_constant(sharpener: Sharpener, strength: f32) -> f32 {
     match sharpener {
         Sharpener::Cas => cas_peak(strength),
-        Sharpener::Rcas | Sharpener::Nis => strength.clamp(0.0, 1.0),
+        Sharpener::Rcas => strength.clamp(0.0, 1.0),
     }
 }
 
-const NIS_MAIN: &str = include_str!("nis/NIS_Main.hlsl");
-const NIS_SCALER: &str = include_str!("nis/NIS_Scaler.h");
-
-const BLOCK: u32 = 32;
-const THREADS: u32 = 128;
 const VIEWS: u32 = 64;
 const FIRST: [u32; 6] = [0; 6];
+const CONSTANTS: u32 = 28;
 
 static GIVEN_UP: OnceLock<String> = OnceLock::new();
 static LAST_DLSS: AtomicU64 = AtomicU64::new(0);
@@ -147,86 +139,6 @@ fn give_up(why: String) {
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-#[allow(dead_code)]
-struct Config {
-    detect_ratio: f32,
-    detect_thres: f32,
-    min_contrast_ratio: f32,
-    ratio_norm: f32,
-    contrast_boost: f32,
-    eps: f32,
-    sharp_start_y: f32,
-    sharp_scale_y: f32,
-    sharp_strength_min: f32,
-    sharp_strength_scale: f32,
-    sharp_limit_min: f32,
-    sharp_limit_scale: f32,
-    scale: [f32; 2],
-    dst_norm: [f32; 2],
-    src_norm: [f32; 2],
-    input_viewport: [u32; 4],
-    output_viewport: [u32; 4],
-    reserved: [f32; 2],
-}
-
-const CONSTANTS: u32 = (size_of::<Config>() / 4) as u32;
-const _: () = assert!(CONSTANTS == 28);
-
-fn config(sharpness: f32, width: u32, height: u32, hdr: bool) -> Config {
-    let slider = sharpness.clamp(0.0, 1.0) - 0.5;
-    let (max_scale, min_scale, limit_scale) = if slider >= 0.0 { (1.25, 1.25, 1.25) } else { (1.75, 1.0, 1.0) };
-    let (detect_thres, min_contrast, max_contrast, start_y, end_y) =
-        if hdr { (32.0 / 1024.0, 1.5, 5.0, 0.3, 0.5) } else { (64.0 / 1024.0, 2.0, 10.0, 0.45, 0.9) };
-    let (strength_min, strength_max, limit_min, limit_max) = if hdr {
-        (
-            (0.4 + slider * min_scale * 1.1f32).max(0.0),
-            2.2 + slider * max_scale * 1.8,
-            (0.10 + slider * limit_scale * 0.28f32).max(0.06),
-            0.6 + slider * limit_scale * 0.6,
-        )
-    } else {
-        (
-            (0.4 + slider * min_scale * 1.2f32).max(0.0),
-            1.6 + slider * max_scale * 1.8,
-            (0.14 + slider * limit_scale * 0.32f32).max(0.1),
-            0.5 + slider * limit_scale * 0.6,
-        )
-    };
-    let norm = [1.0 / width as f32, 1.0 / height as f32];
-    Config {
-        detect_ratio: 2.0 * 1127.0 / 1024.0,
-        detect_thres,
-        min_contrast_ratio: min_contrast,
-        ratio_norm: 1.0 / (max_contrast - min_contrast),
-        contrast_boost: 1.0,
-        eps: 1.0 / 255.0,
-        sharp_start_y: start_y,
-        sharp_scale_y: 1.0 / (end_y - start_y),
-        sharp_strength_min: strength_min,
-        sharp_strength_scale: strength_max - strength_min,
-        sharp_limit_min: limit_min,
-        sharp_limit_scale: limit_max - limit_min,
-        scale: [1.0, 1.0],
-        dst_norm: norm,
-        src_norm: norm,
-        input_viewport: [0, 0, width, height],
-        output_viewport: [0, 0, width, height],
-        reserved: [0.0; 2],
-    }
-}
-
-fn source(hdr: bool) -> String {
-    let options = format!(
-        "#define NIS_SCALER 0\n#define NIS_HDR_MODE {}\n#define NIS_CLAMP_OUTPUT {}\n#define NIS_BLOCK_WIDTH {BLOCK}\n\
-         #define NIS_BLOCK_HEIGHT {BLOCK}\n#define NIS_THREAD_GROUP_SIZE {THREADS}\n",
-        u8::from(hdr),
-        u8::from(!hdr)
-    );
-    options + &NIS_MAIN.replacen("#include \"NIS_Scaler.h\"", NIS_SCALER, 1)
-}
-
 struct Pass {
     views: ID3D12DescriptorHeap,
     cpu: usize,
@@ -234,7 +146,7 @@ struct Pass {
     step: u32,
     next: AtomicU32,
     root: ID3D12RootSignature,
-    pipelines: [OnceLock<Option<ID3D12PipelineState>>; 6],
+    pipelines: [OnceLock<Option<ID3D12PipelineState>>; 4],
     copy: Mutex<Option<ID3D12Resource>>,
 }
 
@@ -313,7 +225,7 @@ impl Pass {
                 views,
                 next: AtomicU32::new(0),
                 root,
-                pipelines: [const { OnceLock::new() }; 6],
+                pipelines: [const { OnceLock::new() }; 4],
                 copy: Mutex::new(None),
             })
         }
@@ -323,14 +235,8 @@ impl Pass {
         self.pipelines[kind(sharpener, hdr)]
             .get_or_init(|| {
                 let made = self.make(device, sharpener, hdr);
-                made.map_err(|e| {
-                    if sharpener != Sharpener::Nis {
-                        tracing::warn!("sharpening: {sharpener:?} failed (HDR {hdr}): {e}; falling back to NIS");
-                    } else {
-                        give_up(format!("its pipeline, HDR {hdr} ({e})"));
-                    }
-                })
-                .ok()
+                made.map_err(|e| give_up(format!("its pipeline {sharpener:?}, HDR {hdr} ({e})")))
+                    .ok()
             })
             .as_ref()
     }
@@ -338,7 +244,6 @@ impl Pass {
     fn make(&self, device: &ID3D12Device, sharpener: Sharpener, hdr: bool) -> windows::core::Result<ID3D12PipelineState> {
         use windows::core::s;
         let source = match sharpener {
-            Sharpener::Nis => source(hdr),
             Sharpener::Cas => cas_source(hdr),
             Sharpener::Rcas => rcas_source(hdr),
         };
@@ -441,12 +346,8 @@ fn chosen(device: &ID3D12Device, hdr: bool) -> Option<Chosen> {
     }
     let pass = pass(device)?;
     let asked = sharpener();
-    let amd = if asked != Sharpener::Nis { pass.pipeline(device, asked, hdr) } else { None };
-    let (pipeline, sharpener) = match amd {
-        Some(pipeline) => (pipeline, asked),
-        None => (pass.pipeline(device, Sharpener::Nis, hdr)?, Sharpener::Nis),
-    };
-    Some(Chosen { pass, pipeline, sharpener, strength })
+    let pipeline = pass.pipeline(device, asked, hdr)?;
+    Some(Chosen { pass, pipeline, sharpener: asked, strength })
 }
 
 fn evaluated(hdr: bool) {
@@ -528,18 +429,14 @@ fn sharpen(
     copy: &ID3D12Resource,
     output: &ID3D12Resource,
     written: Option<crate::barriers::Texture>,
-    hdr: bool,
+    _hdr: bool,
 ) {
     let Chosen { pass, pipeline, sharpener, strength } = *chosen;
-    let amd = sharpener != Sharpener::Nis;
     let (width, height) = (desc.Width as u32, desc.Height);
-    let constants = config(strength, width, height, hdr);
     let mut words = [0u32; CONSTANTS as usize];
-    if amd {
-        words[0] = first_constant(sharpener, strength).to_bits();
-        words[1] = width;
-        words[2] = height;
-    }
+    words[0] = first_constant(sharpener, strength).to_bits();
+    words[1] = width;
+    words[2] = height;
     let slot = pass.next.fetch_add(1, Relaxed) % (VIEWS / 2) * 2;
     let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + ((slot + at) * pass.step) as usize };
     let read = D3D12_SHADER_RESOURCE_VIEW_DESC {
@@ -590,15 +487,9 @@ fn sharpen(
         l.SetDescriptorHeaps(&[Some(pass.views.clone())]);
         l.SetComputeRootSignature(&pass.root);
         l.SetPipelineState(pipeline);
-        if amd {
-            l.SetComputeRoot32BitConstants(0, CONSTANTS, words.as_ptr().cast(), 0);
-            l.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) });
-            l.Dispatch(width.div_ceil(CAS_GROUP), height.div_ceil(CAS_GROUP), 1);
-        } else {
-            l.SetComputeRoot32BitConstants(0, CONSTANTS, (&raw const constants).cast(), 0);
-            l.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) });
-            l.Dispatch(width.div_ceil(BLOCK), height.div_ceil(BLOCK), 1);
-        }
+        l.SetComputeRoot32BitConstants(0, CONSTANTS, words.as_ptr().cast(), 0);
+        l.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) });
+        l.Dispatch(width.div_ceil(CAS_GROUP), height.div_ceil(CAS_GROUP), 1);
     }
     list.keep(copy);
     state.after_foreign(list);
@@ -620,12 +511,14 @@ pub fn status() -> String {
                 "SDR"
             };
             match sharpener() {
-                Sharpener::Nis => merlin_core::i18n::format("status.sharpen_nis_mode", &[&mode]),
                 Sharpener::Cas => format!("AMD CAS ({mode})"),
                 Sharpener::Rcas => format!("AMD RCAS ({mode})"),
             }
         }
-        crate::dlss::DLSS | crate::dlss::XESS => merlin_core::i18n::text("status.sharpen_nis").to_owned(),
+        crate::dlss::DLSS | crate::dlss::XESS => match sharpener() {
+            Sharpener::Cas => "AMD CAS".to_owned(),
+            Sharpener::Rcas => "AMD RCAS".to_owned(),
+        },
         crate::dlss::FSR => merlin_core::i18n::text("status.sharpen_fsr").to_owned(),
         crate::dlss::DITTO => "DittoSR's own sharpening (CAS/RCAS).".to_owned(),
         _ => merlin_core::i18n::text("status.sharpen_title_unsupported").to_owned(),
@@ -657,9 +550,8 @@ mod tests {
         assert_eq!(Sharpener::named(" CAS "), Sharpener::Cas);
         assert_eq!(Sharpener::named("rcas"), Sharpener::Rcas);
         assert_eq!(Sharpener::named(" RCAS "), Sharpener::Rcas);
-        assert_eq!(Sharpener::named("nis"), Sharpener::Nis);
-        assert_eq!(Sharpener::named(""), Sharpener::Nis);
-        for s in [Sharpener::Nis, Sharpener::Cas, Sharpener::Rcas] {
+        assert_eq!(Sharpener::named(""), Sharpener::Rcas);
+        for s in [Sharpener::Rcas, Sharpener::Cas] {
             assert_eq!(Sharpener::of(s as u8), s);
         }
         assert_eq!(cas_peak(0.0), 0.0);
@@ -670,8 +562,8 @@ mod tests {
         assert_eq!(first_constant(Sharpener::Rcas, 0.5), 0.5);
         assert_eq!(first_constant(Sharpener::Rcas, 3.0), 1.0);
         assert_eq!(first_constant(Sharpener::Rcas, -1.0), 0.0);
-        let kinds = [Sharpener::Nis, Sharpener::Cas, Sharpener::Rcas].map(|s| [kind(s, false), kind(s, true)]);
-        assert_eq!(kinds, [[0, 1], [2, 3], [4, 5]]);
+        let kinds = [Sharpener::Rcas, Sharpener::Cas].map(|s| [kind(s, false), kind(s, true)]);
+        assert_eq!(kinds, [[0, 1], [2, 3]]);
         assert!(cas_source(true).starts_with("#define CAS_HDR 1\n"));
         assert!(cas_source(false).starts_with("#define CAS_HDR 0\n"));
         assert!(rcas_source(true).starts_with("#define RCAS_HDR 1\n"));

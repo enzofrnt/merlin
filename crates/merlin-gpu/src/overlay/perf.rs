@@ -1019,21 +1019,6 @@ mod sampler {
             };
             rows.push(line(merlin_core::i18n::text("perf.frame_gen"), fg, fg_tone));
 
-            {
-                use crate::antilag::State;
-                match crate::antilag::status() {
-                    Some((State::On, paced)) => rows.push(line(
-                        "ANTI-LAG 2",
-                        format!("{} ({paced})", merlin_core::i18n::text("menu.choice.on")),
-                        Tone::Value,
-                    )),
-                    Some((State::Paused, _)) => rows.push(line("ANTI-LAG 2", "paused (frame gen)", Tone::Dim)),
-                    Some((State::Unavailable, _)) => rows.push(line("ANTI-LAG 2", "unavailable", Tone::Dim)),
-                    Some((State::Waiting, _)) => rows.push(line("ANTI-LAG 2", "waiting", Tone::Dim)),
-                    None => rows.push(line("ANTI-LAG 2", merlin_core::i18n::text("menu.choice.off"), Tone::Dim)),
-                }
-            }
-
             let [made, loaded, making, waiting] = crate::pipeline::host_counts();
             rows.push(line(merlin_core::i18n::text("perf.pipelines"), format!("{}", made + loaded), Tone::Value));
             if waiting > 0 {

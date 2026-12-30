@@ -60,7 +60,6 @@ pub use merlin_gpu::console;
 pub use merlin_gpu::copyback;
 pub use merlin_gpu::descriptor::translate_as_host;
 pub use merlin_gpu::reflex;
-pub use merlin_gpu::antilag;
 pub use modules::xmem::alias_pool_pages;
 pub use merlin_gpu::title_wc_heap;
 pub use merlin_gpu::wcdemand;

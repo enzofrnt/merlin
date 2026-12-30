@@ -1892,8 +1892,7 @@ fn contains(set: &RegSet, reg: Reg) -> bool {
     set[i / 64] >> (i % 64) & 1 != 0
 }
 
-/// In [`Reg`] order, which is also index order. Ported from slatefield's
-/// handful of the 513 possible registers.
+/// In [`Reg`] order, which is also index order.
 fn members(set: &RegSet) -> impl Iterator<Item = Reg> + '_ {
     let (mut word, mut bits) = (0, set[0]);
     std::iter::from_fn(move || loop {

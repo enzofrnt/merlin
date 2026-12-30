@@ -521,7 +521,6 @@ pub fn vendor_and_cpu_overrides(
 ) -> (Vec<(&'static str, &'static str)>, Vec<(&'static str, &'static str)>) {
     let mut opts = vec![
         ("fg_proxy", "off"),
-        ("antilag2", "off"),
         ("amd_fast_lower", "default"),
         ("cpu_cores", cpu_tuning.cpu_cores),
         ("recording_threads", cpu_tuning.recording_threads),
@@ -542,7 +541,6 @@ pub fn vendor_and_cpu_overrides(
                 ("upscaler", "dlss"),
                 ("frame_generator", "fsr"),
                 ("reflex", "on"),
-                ("antilag2", "off"),
                 ("nvapi_cvv", "on"),
             ]
         }
@@ -554,7 +552,6 @@ pub fn vendor_and_cpu_overrides(
                 ("upscaler", "dlss"),
                 ("frame_generator", "dlss"),
                 ("reflex", "on"),
-                ("antilag2", "off"),
             ]
         }
         GpuVendor::Nvidia(_) => {
@@ -565,7 +562,6 @@ pub fn vendor_and_cpu_overrides(
                 ("upscaler", "dlss"),
                 ("frame_generator", "fsr"),
                 ("reflex", "on"),
-                ("antilag2", "off"),
             ]
         }
         GpuVendor::Amd(AmdGen::Rdna4) => {
@@ -579,7 +575,6 @@ pub fn vendor_and_cpu_overrides(
                 ("upscaler", "fsr"),
                 ("frame_generator", "fsr"),
                 ("reflex", "off"),
-                ("antilag2", "off"),
             ]
         }
         GpuVendor::Amd(_) => {
@@ -593,7 +588,6 @@ pub fn vendor_and_cpu_overrides(
                 ("upscaler", "fsr"),
                 ("frame_generator", "fsr"),
                 ("reflex", "off"),
-                ("antilag2", "off"),
             ]
         }
         GpuVendor::Intel(_) => {
@@ -604,7 +598,6 @@ pub fn vendor_and_cpu_overrides(
                 ("upscaler", "xess"),
                 ("frame_generator", "fsr"),
                 ("reflex", "off"),
-                ("antilag2", "off"),
             ]
         }
         GpuVendor::Other => {
@@ -615,7 +608,6 @@ pub fn vendor_and_cpu_overrides(
                 ("upscaler", "fsr"),
                 ("frame_generator", "fsr"),
                 ("reflex", "off"),
-                ("antilag2", "off"),
             ]
         }
     };

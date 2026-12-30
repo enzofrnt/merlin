@@ -25,38 +25,22 @@ use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleExport, HleModule};
 
 pub mod mouse;
-mod haptics;
 mod taps;
-mod playstation;
-mod ps5_trigger;
 mod script;
 mod sdl;
 mod stats;
-#[cfg(any(windows, test))]
-mod touchpad;
 
-/// Whether a PlayStation pad (DualSense, DualSense Edge, or DualShock 4) is connected over HID.
+/// PlayStation HID direct-reader removed; standard PlayStation controllers work via SDL3.
 pub fn playstation_pad_present() -> bool {
-    playstation::present()
+    false
 }
 
-/// Whether PlayStation capacitive touchpad world-map navigation should keep
-/// the `mapmouse` camera hooks installed even under `MERLIN_CONTROLS=pad`.
 pub(crate) fn playstation_touchpad_map_enabled() -> bool {
-    playstation::touchpad_map_enabled()
+    false
 }
 
-/// Stops rumble and releases DualSense adaptive trigger resistance on all open
-/// PlayStation pads before process exit (#875).
 pub fn stop_playstation_rumble() -> bool {
-    #[cfg(windows)]
-    {
-        playstation::stop_rumble()
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    false
 }
 
 /// Whether an XInput pad (an Xbox pad, or one a remapper shows as one) is in
@@ -77,71 +61,29 @@ pub fn xinput_pad_present() -> bool {
     false
 }
 
-/// Installs the DualSense adaptive-trigger, R2 vehicle notch, PS5 rumble curve,
-/// dynamic lightbar, and USB PadHaptics audio hooks, and registers a console
-/// control handler so Ctrl+C / console close releases active triggers cleanly.
 pub fn install_dualsense_triggers() {
     #[cfg(windows)]
-    {
-        playstation::install_hook();
-        haptics::install();
-        install_console_ctrl_handler();
-    }
+    install_console_ctrl_handler();
 }
 
-/// Updates the DualSense LED light bar colour live from the F10 menu
-/// (`None` or `"dynamic"` returns control to the title's live light bar).
-pub fn set_dualsense_lightbar(spec: Option<&str>) {
-    playstation::set_live_lightbar(spec);
+pub fn set_dualsense_lightbar(_spec: Option<&str>) {}
+
+pub fn set_dualsense_haptics(_mode: &str) -> bool {
+    false
 }
 
-/// Toggles USB PadHaptics live from the F10 menu when the mixer hook is active.
-/// Returns `false` if haptics was disabled at startup and requires a restart.
-pub fn set_dualsense_haptics(mode: &str) -> bool {
-    #[cfg(windows)]
-    {
-        haptics::set_live_mode(mode)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = mode;
-        false
-    }
-}
-
-/// Whether the PadHaptics mixer hook is installed for live toggling.
 pub fn dualsense_haptics_live() -> bool {
-    #[cfg(windows)]
-    {
-        haptics::is_hooked()
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
+    false
 }
 
-/// Updates the USB PadHaptics actuator gain live in dB from the F10 menu.
-pub fn set_dualsense_haptics_gain_db(db: f32) {
-    haptics::set_gain_db(db);
-}
+pub fn set_dualsense_haptics_gain_db(_db: f32) {}
 
-/// Updates the DualSense adaptive trigger effect intensity live from the F10 menu
-/// (`"strong"`, `"medium"`, `"weak"`, or `"off"`).
-pub fn set_dualsense_trigger_intensity(spec: &str) {
-    playstation::set_live_trigger_intensity(spec);
-}
+pub fn set_dualsense_trigger_intensity(_spec: &str) {}
 
-/// Releases DualSense adaptive triggers (`0x05`), stops rumble motors on all
-/// connected PlayStation and XInput pads, and stops USB PadHaptics streaming.
-/// Safe to call from any exit path (`lifecycle::end`, `kernel::exit`, crashes).
+/// Stops rumble motors on all connected XInput pads on exit.
 pub fn shutdown() {
     #[cfg(windows)]
-    {
-        haptics::stop();
-        playstation::stop_rumble();
-        host::stop_xinput_rumble();
-    }
+    host::stop_xinput_rumble();
 }
 
 #[cfg(windows)]
@@ -820,11 +762,7 @@ impl Device {
             // Low and high frequency, plus trigger motors when DualSense
             // adaptive triggers are not explicitly disabled (allows late-connected
             // PlayStation pads to receive trigger rumble fallback too).
-            rumble_motors: if index < PADS {
-                if playstation::hooks_enabled() { 0xF } else { 0x3 }
-            } else {
-                0
-            },
+            rumble_motors: if index < PADS { 0x3 } else { 0 },
             ..Default::default()
         };
         Device {
@@ -1221,44 +1159,16 @@ impl State {
     }
 }
 
-/// The host's input: pads from SDL when it starts, else from XInput and,
-/// unless `MERLIN_DUALSENSE=0`, PlayStation pads over HID; the keyboard either
-/// way.
+/// The host's input: pads from SDL when it starts, else from XInput; the
+/// keyboard either way.
 fn host() -> Box<dyn Source> {
     match sdl::start() {
         Ok(sdl) => sdl,
         Err(why) => {
-            let hid = playstation::mode() != playstation::Mode::Off;
-            tracing::warn!("{}", no_sdl_note(hid, &why));
+            tracing::warn!("host pads: from XInput only: {why}");
             Box::new(host::Host::default())
         }
     }
-}
-
-/// The log line when SDL does not start, saying which pads xbox's own backend
-/// reads: XInput's, and DualShock 4 / DualSense over HID when `hid`.
-fn no_sdl_note(hid: bool, why: &str) -> String {
-    if hid {
-        format!("host pads: from XInput, and DualShock 4 / DualSense over HID: {why}")
-    } else {
-        format!(
-            "host pads: from XInput only (MERLIN_DUALSENSE=0 turns off DualShock 4 / DualSense over HID): {why}"
-        )
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn no_sdl_note_names_the_hid_pads_only_when_they_are_read() {
-    let on = no_sdl_note(true, "SDL3.dll not loaded from X");
-    assert_eq!(
-        on,
-        "host pads: from XInput, and DualShock 4 / DualSense over HID: SDL3.dll not loaded from X"
-    );
-    let off = no_sdl_note(false, "SDL3.dll not loaded from X");
-    assert!(off.starts_with("host pads: from XInput only"));
-    assert!(off.contains("MERLIN_DUALSENSE=0"));
-    assert!(off.ends_with(": SDL3.dll not loaded from X"));
 }
 
 static HUB: LazyLock<&'static Hub> = LazyLock::new(|| Hub::start(script::wrap(host())));
@@ -1684,7 +1594,7 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     }
     let allow_on_mnk = std::env::var_os("MERLIN_PAD_RUMBLE_ON_MNK")
         .is_some_and(|v| v.to_str().map(str::trim) == Some("1"));
-    let [low, high, left_trigger, right_trigger] = if params.is_null()
+    let [low, high, _left_trigger, _right_trigger] = if params.is_null()
         || (!allow_on_mnk
             && mouse::mnk_enabled()
             && mouse::controls_mode() != mouse::ControlsMode::Pad
@@ -1695,9 +1605,6 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
         // SAFETY: checked non-null; four motor levels.
         unsafe { *params }
     };
-    if playstation::enabled() {
-        playstation::set_levels(left_trigger, right_trigger);
-    }
     let speed = |level: f32| (level.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16;
     // The call returns at once, as the API's does: the levels are left for
     // the rumble thread, which sets the newest on the host. The title calls
@@ -1939,20 +1846,9 @@ mod host {
         BUTTONS.iter().filter(|(_, bit)| buttons & bit != 0).fold(0, |all, (host, _)| all | host)
     }
 
-    /// Native PlayStation HID pad IDs currently assigned to each slot.
-    static PS_SLOT_IDS: [AtomicU64; PADS] = [const { AtomicU64::new(u64::MAX) }; PADS];
-
-    fn ps_slot(slot: usize, id: u64) {
-        if PS_SLOT_IDS[slot].load(Ordering::Relaxed) != id {
-            ACTIVITY.gone(slot);
-            PS_SLOT_IDS[slot].store(id, Ordering::Relaxed);
-        }
-    }
-
     #[derive(Default)]
     pub(super) struct Host {
         packets: Packets,
-        ps_cache: Vec<(u64, PadState)>,
     }
 
     impl Source for Host {
@@ -1970,13 +1866,6 @@ mod host {
                     }
                 });
             });
-            if slot == 0 {
-                if super::playstation::mode() == super::playstation::Mode::Off {
-                    self.ps_cache.clear();
-                } else {
-                    super::playstation::pads_into(&mut self.ps_cache);
-                }
-            }
             if CONNECTED[slot].load(Ordering::Relaxed) {
                 let mut state = XINPUT_STATE::default();
                 let asked = Instant::now();
@@ -1984,7 +1873,6 @@ mod host {
                 let failed = unsafe { XInputGetState(slot as u32, &mut state) } != 0;
                 stats::get_state(asked.elapsed(), !failed);
                 if !failed {
-                    ps_slot(slot, u64::MAX);
                     let down = u32::from(state.Gamepad.wButtons)
                         | (u32::from(state.Gamepad.bLeftTrigger >= TRIGGER_DOWN) << 16)
                         | (u32::from(state.Gamepad.bRightTrigger >= TRIGGER_DOWN) << 17);
@@ -1995,19 +1883,6 @@ mod host {
                 CONNECTED[slot].store(false, Ordering::Relaxed);
                 self.packets.gone(slot);
             }
-            // Fall back to native PlayStation HID pads (DualSense / DualShock 4) in empty slots.
-            let empty_before = (0..slot)
-                .filter(|&i| !CONNECTED[i].load(Ordering::Relaxed))
-                .count();
-            if let Some(&(ps_id, ps_pad)) = self.ps_cache.get(empty_before) {
-                ps_slot(slot, ps_id);
-                ACTIVITY.observe(slot, &ps_pad, now());
-                if ps_pad.pressed() {
-                    note_input(LastInput::PlayStationPad);
-                }
-                return Some(ps_pad);
-            }
-            ps_slot(slot, u64::MAX);
             None
         }
 
@@ -2017,11 +1892,6 @@ mod host {
 
         fn rumbler(&self) -> Rumbler {
             Box::new(|slot, low, high| {
-                let ps_id = PS_SLOT_IDS[slot].load(Ordering::Relaxed);
-                if ps_id != u64::MAX {
-                    super::playstation::rumble(ps_id, low, high);
-                    return;
-                }
                 let speeds = XINPUT_VIBRATION {
                     wLeftMotorSpeed: low,
                     wRightMotorSpeed: high,

@@ -84,8 +84,8 @@ All **`>= 8 GB` discrete** and **`>= 24 GB` UMA** presets use **lossless Xbox Se
 | GPU Family | Default Upscaler | Default Frame Gen | Notes |
 | :-- | :-- | :-- | :-- |
 | **NVIDIA RTX 20 / 30 / 40 / 50** | DLSS | FSR 3.1 (20/30) · DLSS-G (40/50) | `reflex = on`, `nvapi_cvv = on` (Turing), optional 2 GB shader heap profile |
-| **AMD RDNA 2 / 3 / 3.5 & APUs** | FSR `3.1.6` | FSR `3.1` FG | `antilag2 = off`, `fg_proxy = off`, `uma_mode = on` on `>= 24 GB` UMA |
-| **AMD RDNA 4 (RX 9000)** | FSR Auto (`FSR 4`) | FSR Auto | `antilag2 = off`, `fg_proxy = off`, RDNA 4 defaults |
+| **AMD RDNA 2 / 3 / 3.5 & APUs** | FSR `3.1.6` | FSR `3.1` FG | `fg_proxy = off`, `uma_mode = on` on `>= 24 GB` UMA |
+| **AMD RDNA 4 (RX 9000)** | FSR Auto (`FSR 4`) | FSR Auto | `fg_proxy = off`, RDNA 4 defaults |
 | **Intel Arc (Alchemist / Battlemage / Core Ultra)** | FSR `3.1.6` | FSR `3.1` FG (or optional `XeSS FG`) | `MERLIN_XESS_PATH` pinned to `runner\bin\xess\` |
 
 <details>
@@ -175,7 +175,7 @@ Launch via **`benchmark.exe`**, **`launch.exe --benchmark`**, or the in-game **`
 
 **Stability notes (verified on AMD Strix Halo / Radeon 8060S):**
 - Keep `fsr_version = default` (or `3.1.6` on RDNA 1–3.5 APUs) to avoid slow FP8 fallback.
-- Keep `fg_proxy = off` (prevents alternating black frames with 2x FG) and `antilag2 = off` (prevents GPU hangs).
+- Keep `fg_proxy = off` (prevents alternating black frames with 2x FG).
 - Keep `global_illumination_quality` at `medium` or `high` (`low` causes lighting flicker).
 - Keep `alias_share = off` on `>= 8 GB` discrete & `>= 24 GB` UMA systems and `uma_zerocopy = off`.
 - Never enable `vrs_enabled = on` or bulk-enable untested settings in `settings.ini`.

@@ -488,19 +488,6 @@ fn run() -> Result<(i32, String), String> {
     if matches!(tex_filter, "16x" | "16x-sharp") {
         cmd.env("MERLIN_TEXTURE_FILTERING", tex_filter);
     }
-    if matches!(opt(&opts, "hdr", "off"), "on" | "1" | "true") {
-        cmd.env("MERLIN_HDR", "1");
-    }
-    for (key, var) in [
-        ("hdr_tonemap", "MERLIN_HDR_TONEMAP"),
-        ("hdr_peak_nits", "MERLIN_HDR_PEAK_NITS"),
-        ("hdr_paper_white", "MERLIN_HDR_PAPER_WHITE"),
-    ] {
-        let v = opt(&opts, key, "default");
-        if v != "default" {
-            cmd.env(var, v);
-        }
-    }
     // Modern KB+M defaults (live auto-switch with gamepad + F10 Controls right-stick bindings).
     cmd.env("MERLIN_MOUSE_CAMERA", "direct");
     cmd.env("MERLIN_KEYBOARD_DRIVING", "1");
@@ -690,15 +677,6 @@ fn run() -> Result<(i32, String), String> {
     let prompts = opt(&opts, "prompts", "auto");
     if prompts != "auto" {
         cmd.env("MERLIN_PROMPTS", prompts);
-    }
-    match opt(&opts, "antilag2", "off") {
-        "on" => {
-            cmd.env("MERLIN_ANTILAG2", "1");
-        }
-        "off" => {
-            cmd.env("MERLIN_ANTILAG2", "0");
-        }
-        _ => {}
     }
     match opt(&opts, "heap_first_lane", "default") {
         "on" => {

@@ -127,12 +127,6 @@ pub fn ui_pool_for_resolution(blake3_hex: &str, base: usize, series_s: bool, (w,
     if blake3_hex != RETAIL_BUILD {
         return;
     }
-    // Non-16:9 ultrawide output (e.g. 3440x1440): apply Hor+ display mode,
-    // aspect ratio, pool-check, UI-root scaling, and pause-map cursor patches.
-    if crate::ultrawide::is_non_16_9(w, h) {
-        crate::ultrawide::apply(base, series_s, (w, h));
-        return;
-    }
     // Stock Series X @ 3840x2160 (legacy flag 0) and Stock Series S @ 1920x1080 need no patch.
     if (!series_s && (w, h) == (3840, 2160)) || (series_s && (w, h) == (1920, 1080)) {
         return;
@@ -1013,22 +1007,14 @@ fn hook_now_ms() -> u64 {
     HOOK_EPOCH.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
 }
 
-/// In place of `frame_game_state_ingame_tick_q(state)`: the driver's Anti-Lag
-/// 2 update just before the tick reads the pad (`merlin_gpu::antilag`), then
-/// the driver's sleep with the start of a frame's simulation and that
-/// simulation's end (`merlin_gpu::reflex`).
-///
-/// Anti-Lag 2 goes first, as the SDK asks for its `Update` immediately
-/// before the input is read. The two are never on together on one card (a
-/// card has NVAPI's driver or AMD's, not both), but the order stays fixed
-/// for the day one does.
+/// In place of `frame_game_state_ingame_tick_q(state)`: the driver's sleep
+/// with the start of a frame's simulation and that simulation's end
+/// (`merlin_gpu::reflex`).
 extern "system" fn ingame_ticking(state: usize) -> usize {
     // SAFETY: the function as it was; its caller passes the state alone.
     let original: extern "system" fn(usize) -> usize = unsafe { std::mem::transmute(INGAME_TICK.load(Ordering::Acquire)) };
     LAST_INGAME_TICK_MS.store(hook_now_ms().max(1), Ordering::Relaxed);
     merlin_hle::frame::set_loading_screen(false);
-    #[cfg(windows)]
-    merlin_hle::antilag::tick_start();
     merlin_hle::reflex::tick_begin();
     let result = original(state);
     merlin_hle::reflex::tick_end();

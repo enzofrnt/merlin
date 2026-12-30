@@ -766,11 +766,6 @@ fn rules_digest_with_scoped(
         f.bytes(scoped_counted);
         any = true;
     }
-    if let Some(tag) = super::hdr_join::cache_tag(h) {
-        push_tag!(tag);
-        f.bytes(super::hdr_join::digest());
-        any = true;
-    }
     if any { *f.0.finalize().as_bytes() } else { NO_RULES }
 }
 

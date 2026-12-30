@@ -1571,7 +1571,6 @@ fn save_values_to_disk(
         ("directional_shadow_quality", vals.shadows.as_str()),
         ("local_shadow_quality", vals.shadows.as_str()),
         ("global_illumination_quality", vals.gi.as_str()),
-        ("antilag2", "off"),
     ];
     upsert_ini_keys(&settings_path, settings_tpl.as_deref(), &s_updates)?;
 
@@ -1605,7 +1604,6 @@ fn save_values_to_disk(
             ("cpu_cores", vals.cpu_cores.as_str()),
             ("recording_threads", vals.rec_threads.as_str()),
             ("fg_proxy", "off"),
-            ("antilag2", "off"),
         ],
     )?;
 

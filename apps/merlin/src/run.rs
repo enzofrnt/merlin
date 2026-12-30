@@ -441,7 +441,6 @@ pub fn run(
         Err(e) => tracing::warn!("title patch: tree quality LOD extension skipped: {e:#}"),
     }
     crate::weather::install(&hash, image.base());
-    crate::rain::install(&hash, image.base(), img_size, crate::weather::installed());
     // SAFETY: mapped title image; no title thread runs yet.
     unsafe { merlin_hle::water_order::install(&hash, image.base(), img_size) };
     // The mouse on the world map (build 1.0.2.1 only), before the title runs.

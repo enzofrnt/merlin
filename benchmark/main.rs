@@ -1209,15 +1209,6 @@ fn configure_command(
     if prompts != "auto" {
         cmd.env("MERLIN_PROMPTS", prompts);
     }
-    if custom_settings {
-        match opt(opts, "antilag2", "off") {
-            "on" => { cmd.env("MERLIN_ANTILAG2", "1"); }
-            "off" => { cmd.env("MERLIN_ANTILAG2", "0"); }
-            _ => {}
-        }
-    } else {
-        cmd.env("MERLIN_ANTILAG2", "0");
-    }
     match opt(opts, "heap_first_lane", "default") {
         "on" => { cmd.env("MERLIN_HEAP_FIRST_LANE", "1"); }
         "off" => { cmd.env("MERLIN_HEAP_FIRST_LANE", "0"); }

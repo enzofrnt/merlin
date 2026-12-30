@@ -82,8 +82,6 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/container.rs"),
         include_str!("emit/f16native.rs"),
         include_str!("emit/halves.rs"),
-        include_str!("emit/hdr_join.rs"),
-        include_str!("emit/join.rs"),
         include_str!("emit/lower.rs"),
         include_str!("emit/made.rs"),
         include_str!("emit/mod.rs"),

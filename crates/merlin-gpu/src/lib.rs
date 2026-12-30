@@ -67,7 +67,6 @@ mod fsrfg;
 mod xefg;
 pub mod capture;
 pub mod console;
-pub mod antilag;
 pub mod copyback;
 #[cfg(feature = "diagnostics")]
 mod constcheck;
@@ -90,7 +89,6 @@ mod fillclose;
 mod formatviews;
 mod halves;
 pub mod hdr;
-pub mod tonemap;
 pub mod hud_layout;
 pub(crate) mod hudless;
 mod host;

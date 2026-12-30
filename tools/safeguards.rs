@@ -469,10 +469,6 @@ pub fn fg_supported(caps: &HardwareCaps, upscaler: &str) -> bool {
     }
 }
 
-pub fn antilag2_supported(caps: &HardwareCaps) -> bool {
-    caps.is_amd
-}
-
 pub fn reflex_supported(caps: &HardwareCaps) -> bool {
     caps.is_nvidia_rtx
 }
@@ -744,7 +740,6 @@ mod tests {
         let nv = caps_rtx4060_wddm_tight();
         assert!(allowed_upscalers(&nv).contains(&"dlss"));
         assert!(reflex_supported(&nv));
-        assert!(!antilag2_supported(&nv));
         assert_eq!(allowed_fsr_versions(&nv), &["3.1.6"]);
 
         let amd_rdna4 = HardwareCaps {
@@ -755,7 +750,6 @@ mod tests {
         assert!(!allowed_upscalers(&amd_rdna4).contains(&"dlss"));
         assert!(allowed_upscalers(&amd_rdna4).contains(&"dittosr"));
         assert!(!reflex_supported(&amd_rdna4));
-        assert!(antilag2_supported(&amd_rdna4));
         assert!(allowed_fsr_versions(&amd_rdna4).contains(&"default"));
         assert!(fg_supported(&amd_rdna4, "fsr"));
         assert!(fg_supported(&amd_rdna4, "dittosr"));

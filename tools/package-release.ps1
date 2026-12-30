@@ -108,6 +108,7 @@ $topFiles = @(
     @{ Src = (Join-Path $InstallDir "uninstall.exe"); Dst = (Join-Path $StageDir "uninstall.exe") },
     @{ Src = (Join-Path $RepoDir "README.md"); Dst = (Join-Path $StageDir "README.md") },
     @{ Src = (Join-Path $RepoDir "CHANGELOG.md"); Dst = (Join-Path $StageDir "CHANGELOG.md") },
+    @{ Src = (Join-Path $RepoDir "CREDITS.md"); Dst = (Join-Path $StageDir "CREDITS.md") },
     @{ Src = (Join-Path $RepoDir "LICENSE"); Dst = (Join-Path $StageDir "LICENSE") }
 )
 foreach ($f in $topFiles) {
