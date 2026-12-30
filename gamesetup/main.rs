@@ -69,6 +69,8 @@ const CB_GETLBTEXT: u32 = 0x0148;
 const CB_GETLBTEXTLEN: u32 = 0x0149;
 const CB_RESETCONTENT: u32 = 0x014B;
 const CB_SETCURSEL: u32 = 0x014E;
+const CB_SETITEMHEIGHT: u32 = 0x0153;
+const CB_GETITEMHEIGHT: u32 = 0x0154;
 const CBN_SELCHANGE: u32 = 1;
 
 const WM_CREATE: u32 = 0x0001;
@@ -238,6 +240,7 @@ unsafe extern "system" {
     fn GetSystemMetrics(n_index: i32) -> i32;
     fn SystemParametersInfoW(ui_action: u32, ui_param: u32, pv_param: *mut c_void, f_win_ini: u32) -> i32;
     fn SetProcessDPIAware() -> i32;
+    fn GetWindowRect(hwnd: Hwnd, lp_rect: *mut Rect) -> i32;
     fn AdjustWindowRectEx(lp_rect: *mut Rect, dw_style: u32, b_menu: i32, dw_ex_style: u32) -> i32;
     fn MessageBoxW(hwnd: Hwnd, lp_text: *const u16, lp_caption: *const u16, u_type: u32) -> i32;
     fn DestroyWindow(hwnd: Hwnd) -> i32;
@@ -2239,7 +2242,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                     16, 579, 204, 24, ID_CHK_SAFEGUARDS, ui.font_regular,
                 );
                 let h_bench_cb = make_ownerdraw_combo(
-                    hwnd, hinst, 224, 578, 256, ID_CB_BENCH_MODE, ui.font_regular,
+                    hwnd, hinst, 224, 574, 256, ID_CB_BENCH_MODE, ui.font_regular,
                 );
                 if !h_bench_cb.is_null() {
                     for (_, label) in CHOICES_BENCH_MODE {
@@ -2249,24 +2252,31 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                     let default_idx: usize = if ui.hw.prefer_series_s() { 1 } else { 0 };
                     SendMessageW(h_bench_cb, CB_SETCURSEL, default_idx, 0);
                 }
-                make_child(
+                let h_bench_btn = make_child(
                     hwnd, hinst, "BUTTON", "Benchmark (VIrage)",
                     WS_TABSTOP | BS_PUSHBUTTON, 0,
                     486, 574, 174, 34, ID_BTN_BENCHMARK, ui.font_regular,
                 );
+                if !h_bench_cb.is_null() && !h_bench_btn.is_null() {
+                    let (mut rc_cb, mut rc_btn) = (Rect::default(), Rect::default());
+                    if GetWindowRect(h_bench_cb, &mut rc_cb) != 0
+                        && GetWindowRect(h_bench_btn, &mut rc_btn) != 0
+                    {
+                        let cur_item_h = SendMessageW(h_bench_cb, CB_GETITEMHEIGHT, usize::MAX, 0);
+                        let btn_h = (rc_btn.bottom - rc_btn.top) as isize;
+                        let cb_h = (rc_cb.bottom - rc_cb.top) as isize;
+                        let target_item_h = (cur_item_h + (btn_h - cb_h)).max(16);
+                        SendMessageW(h_bench_cb, CB_SETITEMHEIGHT, usize::MAX, target_item_h);
+                    }
+                }
 
-                let attr_y = if ui.hw.gpu.vendor.is_nvidia() { 638 } else { 614 };
                 if ui.hw.gpu.vendor.is_nvidia() {
                     make_child(
                         hwnd, hinst, "BUTTON", "Set NVIDIA 2 GB Heap",
                         WS_TABSTOP | BS_PUSHBUTTON, 0,
-                        16, 606, 184, 26, ID_BTN_NVHEAP, ui.font_bold,
+                        16, 612, 184, 26, ID_BTN_NVHEAP, ui.font_bold,
                     );
                 }
-                make_child(
-                    hwnd, hinst, "STATIC", "Powered by VIrage (GPL-3.0-or-later) — https://github.com/VIrage-bench/VIrage",
-                    SS_NOPREFIX, 0, 16, attr_y, 850, 18, 0, ui.font_regular,
-                );
 
                 // Bottom bar right: Apply / Cancel (hidden when clean) + Launch Game + Close
                 let h_apply = make_child(
@@ -2589,7 +2599,7 @@ fn run_gui(hw: hw_detect::HardwareReport, root: PathBuf) -> i32 {
     unsafe {
         let _ = CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED);
         let base_w = 880;
-        let base_h = if hw.gpu.vendor.is_nvidia() { 664 } else { 640 };
+        let base_h = if hw.gpu.vendor.is_nvidia() { 646 } else { 620 };
         let mut wa = Rect::default();
         let (work_left, work_top, work_w, work_h) =
             if SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut wa).cast(), 0) != 0 {
