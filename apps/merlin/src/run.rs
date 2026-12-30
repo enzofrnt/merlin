@@ -496,6 +496,7 @@ pub fn run(
         preparation: None,
     });
     let _metrics_guard = crate::metrics::start_if_requested();
+    crate::mods::notify_title_mapped(image.base(), image.info().size_of_image as u64);
     // SAFETY: imports are bound; from here on we run title code.
     let main = unsafe { Arc::new(image).spawn_main(dlls, merlin_hle::modules::placement::title_thread)? };
     let code = main

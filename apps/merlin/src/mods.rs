@@ -7,17 +7,49 @@
 //!   and `%LOCALAPPDATA%\xbox\mods` (deduplicated by filename). Set `MERLIN_NO_MODS=1` to disable.
 
 use std::collections::HashSet;
+use std::ffi::c_void;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static MFG_LOADED: AtomicBool = AtomicBool::new(false);
+
+const VIRAGE_PORT_HEADER_VERSION: u32 = 1;
+
+#[repr(C)]
+struct VirageTitleInfo {
+    struct_size: u32,
+    version: u32,
+    image_base: *mut c_void,
+    image_size: u64,
+    exe_path: *const u16,
+}
+const _: () = assert!(std::mem::size_of::<VirageTitleInfo>() == 32);
+
+type VirageExpectTitleMappedFn = unsafe extern "C" fn(u32) -> i32;
+type VirageOnTitleMappedFn = unsafe extern "C" fn(*const VirageTitleInfo) -> i32;
+type ViragePreExitCallback = unsafe extern "C" fn(u32, *mut c_void);
+type VirageSetPreExitCallbackFn =
+    unsafe extern "C" fn(Option<ViragePreExitCallback>, *mut c_void) -> i32;
+
+static TITLE_MAPPED_HOOKS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+unsafe extern "C" fn virage_pre_exit(exit_code: u32, _ctx: *mut c_void) {
+    tracing::info!(exit_code, "mod pre-exit callback: flushing caches, pad, and stdio");
+    merlin_hle::modules::gameinput::shutdown();
+    merlin_hle::gpu_pipeline::save_pipeline_cache();
+    merlin_hle::modules::dstorage::shutdown();
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+}
 
 pub fn mfg_loaded() -> bool {
     MFG_LOADED.load(Ordering::Relaxed)
 }
 
 #[cfg(windows)]
-fn load_library(path: &Path) -> Result<(), u32> {
+fn load_library(path: &Path) -> Result<*mut c_void, u32> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
@@ -28,12 +60,73 @@ fn load_library(path: &Path) -> Result<(), u32> {
     if handle.is_null() {
         Err(unsafe { GetLastError() })
     } else {
-        Ok(())
+        Ok(handle)
+    }
+}
+
+#[cfg(windows)]
+fn register_title_lifecycle_exports(handle: *mut c_void, mod_name: &str) {
+    use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
+
+    // SAFETY: `handle` is a live module returned by `LoadLibraryW`, and symbol names are NUL-terminated.
+    unsafe {
+        let on_mapped = GetProcAddress(handle, c"virage_on_title_mapped".as_ptr().cast());
+        let Some(on_mapped) = on_mapped else {
+            return;
+        };
+        if let Some(expect) = GetProcAddress(handle, c"virage_expect_title_mapped".as_ptr().cast())
+        {
+            let expect_fn: VirageExpectTitleMappedFn = std::mem::transmute(expect);
+            let rc = expect_fn(VIRAGE_PORT_HEADER_VERSION);
+            tracing::info!(mod_name, rc, "registered virage_expect_title_mapped callback mode");
+        }
+        if let Some(set_pre_exit) =
+            GetProcAddress(handle, c"virage_set_pre_exit_callback".as_ptr().cast())
+        {
+            let set_fn: VirageSetPreExitCallbackFn = std::mem::transmute(set_pre_exit);
+            let rc = set_fn(Some(virage_pre_exit), std::ptr::null_mut());
+            tracing::info!(mod_name, rc, "registered virage_set_pre_exit_callback");
+        }
+        TITLE_MAPPED_HOOKS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(on_mapped as usize);
     }
 }
 
 #[cfg(not(windows))]
-fn load_library(_path: &Path) -> Result<(), u32> {
+fn register_title_lifecycle_exports(_handle: *mut c_void, _mod_name: &str) {}
+
+/// Notifies any loaded benchmark/mod DLLs implementing `virage_on_title_mapped`
+/// after MERLIN has mapped and patched the title image, before any title code or
+/// TLS callback runs (`sdk/virage.h`).
+pub fn notify_title_mapped(image_base: usize, image_size: u64) {
+    let callbacks: Vec<usize> = TITLE_MAPPED_HOOKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .drain(..)
+        .collect();
+    if callbacks.is_empty() {
+        return;
+    }
+    let info = VirageTitleInfo {
+        struct_size: std::mem::size_of::<VirageTitleInfo>() as u32,
+        version: VIRAGE_PORT_HEADER_VERSION,
+        image_base: image_base as *mut c_void,
+        image_size,
+        exe_path: std::ptr::null(),
+    };
+    for addr in callbacks {
+        // SAFETY: `addr` was obtained from `GetProcAddress(..., "virage_on_title_mapped")`
+        // on a pinned/loaded module and matches the `sdk/virage.h` C ABI.
+        let func: VirageOnTitleMappedFn = unsafe { std::mem::transmute(addr) };
+        let status = unsafe { func(&raw const info) };
+        tracing::info!(status, image_base = format_args!("{image_base:#x}"), image_size, "virage_on_title_mapped completed");
+    }
+}
+
+#[cfg(not(windows))]
+fn load_library(_path: &Path) -> Result<*mut c_void, u32> {
     Err(0)
 }
 
@@ -74,7 +167,7 @@ pub fn load_mfg() {
         return;
     };
     match load_library(&dll) {
-        Ok(()) => {
+        Ok(_) => {
             MFG_LOADED.store(true, Ordering::Relaxed);
             tracing::info!(path = %dll.display(), "MFG Unlocker loaded (Backspace opens its menu)");
             eprintln!("MFG Unlocker loaded ({}). Backspace opens its menu.", dll.display());
@@ -156,9 +249,10 @@ pub fn load_mods() {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         match load_library(&dll) {
-            Ok(()) => {
+            Ok(handle) => {
                 tracing::info!(mod_name = %name, path = %dll.display(), "mod loaded");
                 eprintln!("Mod {name} loaded ({}).", dll.display());
+                register_title_lifecycle_exports(handle, &name);
             }
             Err(code) => {
                 tracing::warn!(mod_name = %name, path = %dll.display(), error = code, "mod failed to load");

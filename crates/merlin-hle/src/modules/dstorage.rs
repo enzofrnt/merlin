@@ -742,7 +742,7 @@ impl Scheduler {
 
 /// Stops accepting new decoded store entries and waits briefly for queued writes
 /// to flush before process exit.
-pub(crate) fn shutdown() {
+pub fn shutdown() {
     store::shutdown(std::time::Duration::from_millis(1500));
 }
 

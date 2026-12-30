@@ -450,7 +450,19 @@ fn run_virage_benchmark(
     reference_track: bool,
     cli_console: Option<bool>,
 ) -> Result<(i32, String), String> {
-    let virage_dir = runner_dir.join("virage");
+    let base_virage_dir = runner_dir.join("virage");
+    let virage_dir = if base_virage_dir.join("VIrage-App.exe").is_file() {
+        base_virage_dir.clone()
+    } else {
+        fs::read_dir(&base_virage_dir)
+            .ok()
+            .and_then(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .find(|p| p.is_dir() && p.join("VIrage-App.exe").is_file())
+            })
+            .unwrap_or_else(|| base_virage_dir.clone())
+    };
     let src_mods = virage_dir.join("mods");
     let dll_src = ["VIrage.asi", "VIrage.dll"]
         .iter()
@@ -488,8 +500,9 @@ fn run_virage_benchmark(
     fs::create_dir_all(&iso_mods).map_err(|e| format!("Failed to create {}: {e}", iso_mods.display()))?;
     fs::create_dir_all(&metrics_dir).map_err(|e| format!("Failed to create {}: {e}", metrics_dir.display()))?;
 
-    // Isolated mod directory: VIrage DLL + INI + routes + tracks only.
-    fs::copy(&dll_src, iso_mods.join("VIrage.dll"))
+    // Isolated mod directory: VIrage ASI/DLL + INI + routes + tracks only.
+    let dll_leaf = dll_src.file_name().unwrap_or_else(|| std::ffi::OsStr::new("VIrage.asi"));
+    fs::copy(&dll_src, iso_mods.join(dll_leaf))
         .map_err(|e| format!("Failed to stage VIrage DLL: {e}"))?;
     fs::copy(&ini_src, iso_mods.join("VIrage.ini"))
         .map_err(|e| format!("Failed to stage VIrage.ini: {e}"))?;
@@ -624,6 +637,9 @@ fn run_virage_benchmark(
     } else if failures.is_empty() {
         Err(format!("VIrage finished with exit 0, but report.html was not found in {}", series_dir.display()))
     } else {
+        if code == 21 && report.is_file() {
+            open_file_shell(&report);
+        }
         Err(format!(
             "VIrage benchmark failed (Powered by VIrage — GPL-3.0-or-later):\n\n{}\n\nRun folder: {}",
             failures.join("\n"),
