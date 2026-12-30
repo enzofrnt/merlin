@@ -2,6 +2,14 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.0.3 — MERLIN] - 2026-12-30
+
+### Added
+- **Ray-Tracing Procedural AABBs & `ARRAY_OF_POINTERS` Inputs:** `crates/merlin-gpu/src/rt.rs` now supports procedural AABB (`type == 1`) bottom-level geometries (with stride and 8-byte alignment validation) and `ARRAY_OF_POINTERS` indirection for both bottom-level geometry arrays and top-level instance arrays.
+
+### Changed
+- **Pure Offline Networking Stubs:** Replaced all host `ws2_32.dll` and `winhttp.dll` forwarding in `crates/merlin-hle/src/modules/net.rs` with pure-Rust in-process offline stubs (synthetic socket table, loopback-only bind normalization, clamped `select`/`WSAPoll`, Winsock 1.1 ordinals, and in-process `WinHttpCrackUrl`), and removed `ws2_32.dll`, `winhttp.dll`, and `iphlpapi.dll` from `HostPolicy::default()` in `crates/merlin-hle/src/host.rs` so host networking DLLs are never loaded.
+
 ## [v0.0.2 — MERLIN] - 2026-12-30
 
 ### Changed
