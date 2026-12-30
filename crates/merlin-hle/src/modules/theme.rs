@@ -35,9 +35,38 @@ mod imp {
     use super::*;
     use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
     use windows_sys::core::w;
+
+    fn apply_window_icon(hwnd: HWND) {
+        unsafe {
+            let hinst = GetModuleHandleW(std::ptr::null());
+            let big = wm::LoadImageW(
+                hinst,
+                1usize as *const u16,
+                wm::IMAGE_ICON,
+                wm::GetSystemMetrics(wm::SM_CXICON),
+                wm::GetSystemMetrics(wm::SM_CYICON),
+                wm::LR_SHARED,
+            );
+            if !big.is_null() {
+                wm::SendMessageW(hwnd, wm::WM_SETICON, wm::ICON_BIG as usize, big as isize);
+            }
+            let small = wm::LoadImageW(
+                hinst,
+                1usize as *const u16,
+                wm::IMAGE_ICON,
+                wm::GetSystemMetrics(wm::SM_CXSMICON),
+                wm::GetSystemMetrics(wm::SM_CYSMICON),
+                wm::LR_SHARED,
+            );
+            if !small.is_null() {
+                wm::SendMessageW(hwnd, wm::WM_SETICON, wm::ICON_SMALL as usize, small as isize);
+            }
+        }
+    }
 
     fn apps_use_light_theme() -> Option<u32> {
         let mut value = 0u32;
@@ -57,6 +86,7 @@ mod imp {
     }
 
     pub(crate) fn apply(hwnd: HWND) {
+        apply_window_icon(hwnd);
         let setting = std::env::var("MERLIN_DARK_TITLE")
             .ok();
         let Some(dark) = wants_dark(Mode::parse(setting.as_deref()), apps_use_light_theme()) else {

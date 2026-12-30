@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/merlin-banner.png" alt="MERLIN — High-Performance Windows x64 D3D12 Runtime Layer" width="100%">
+</p>
+
 # MERLIN
 
 **A multi-vendor DirectX 12 & Direct-UMA Xbox Series compatibility runtime for NVIDIA RTX, AMD Radeon (RDNA 2–4 / Strix Halo / handheld APUs), and Intel Arc GPUs on Windows 11.**
@@ -157,17 +161,18 @@ Benchmarking is **Powered by [VIrage](https://github.com/VIrage-bench/VIrage)** 
 
 ## Build from source
 
-**Prerequisites:** Windows 11 x64, Rust toolchain from `rust-toolchain.toml`, VS 2022 C++ Build Tools (MSVC), and Windows 10/11 SDK (`dxc.exe`).
+**Prerequisites:** Windows 11 x64, Rust toolchain from `rust-toolchain.toml`, VS 2022 C++ Build Tools (MSVC), and Windows 10/11 SDK (`dxc.exe` & `rc.exe`).
 
 ```powershell
-# 1. Runtime + 97 HLSL shader overrides
+# 1. Runtime (embeds assets\merlin.ico via build.rs) + 99 HLSL shader overrides
 cargo build --offline --locked --release -p merlin
 Copy-Item target\release\merlin.exe ..\installed\runner\bin\merlin.exe -Force
 Copy-Item target\shader-replace\* ..\installed\runner\bin\shader-replace\ -Force
 
-# 2. Standalone tools
-$flags = "--edition","2024","-C","opt-level=3","-C","target-cpu=x86-64-v3","-C","strip=symbols","-C","link-arg=/DEBUG:NONE","-D","warnings"
+# 2. Standalone tools (with embedded Windows icon resource)
 New-Item -ItemType Directory -Path target\installer -Force | Out-Null
+rc.exe /nologo /fo target\merlin.res assets\merlin.rc
+$flags = "--edition","2024","-C","opt-level=3","-C","target-cpu=x86-64-v3","-C","strip=symbols","-C","link-arg=/DEBUG:NONE","-C","link-arg=target\merlin.res","-D","warnings"
 rustc @flags launcher\main.rs    -o ..\installed\launch.exe
 rustc @flags gamesetup\main.rs   -o ..\installed\GameSetup.exe
 rustc @flags uninstaller\main.rs -o ..\installed\uninstall.exe

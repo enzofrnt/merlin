@@ -34,12 +34,19 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
         $toolsOut = Join-Path $RepoDir "target\tools"
         New-Item -ItemType Directory -Path $toolsOut -Force | Out-Null
+        $rcExe = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\rc.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName | Select-Object -Last 1 -ExpandProperty FullName
+        if (-not $rcExe) { $rcExe = "rc.exe" }
+        $resOut = Join-Path $toolsOut "merlin.res"
+        & $rcExe /nologo /fo $resOut (Join-Path $RepoDir "assets\merlin.rc")
+        if ($LASTEXITCODE -ne 0) { throw "rc.exe failed for assets\merlin.rc" }
+        $toolFlags = $flags + @("-C", "link-arg=$resOut")
         foreach ($pair in @(
             @("launcher\main.rs", "launch.exe"),
             @("gamesetup\main.rs", "GameSetup.exe"),
             @("uninstaller\main.rs", "uninstall.exe")
         )) {
-            & rustc @flags $pair[0] -o (Join-Path $toolsOut $pair[1])
+            & rustc @toolFlags $pair[0] -o (Join-Path $toolsOut $pair[1])
             if ($LASTEXITCODE -ne 0) { throw "rustc failed for $($pair[0])" }
         }
     }

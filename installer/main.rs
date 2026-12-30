@@ -242,6 +242,7 @@ unsafe extern "system" {
     fn EnableWindow(hwnd: Hwnd, b_enable: i32) -> i32;
     fn SetFocus(hwnd: Hwnd) -> Hwnd;
     fn LoadCursorW(h_instance: Hinstance, lp_cursor_name: *const u16) -> Hcursor;
+    fn LoadImageW(h_inst: Hinstance, name: *const u16, kind: u32, cx: i32, cy: i32, fu_load: u32) -> Hicon;
     fn GetSystemMetrics(n_index: i32) -> i32;
     fn SystemParametersInfoW(ui_action: u32, ui_param: u32, pv_param: *mut c_void, f_win_ini: u32) -> i32;
     fn SetProcessDPIAware() -> i32;
@@ -1911,6 +1912,8 @@ fn run_gui(hw: hw_detect::HardwareReport, source_root: PathBuf) -> i32 {
         });
 
         let hinst = GetModuleHandleW(null());
+        let h_icon = LoadImageW(hinst, 1usize as *const u16, 1, GetSystemMetrics(11), GetSystemMetrics(12), 0x8000);
+        let h_icon_sm = LoadImageW(hinst, 1usize as *const u16, 1, GetSystemMetrics(49), GetSystemMetrics(50), 0x8000);
         let class_name = to_wide("MERLIN_SETUP_WND");
         let wc = WndClassExW {
             cb_size: std::mem::size_of::<WndClassExW>() as u32,
@@ -1919,12 +1922,12 @@ fn run_gui(hw: hw_detect::HardwareReport, source_root: PathBuf) -> i32 {
             cb_cls_extra: 0,
             cb_wnd_extra: 0,
             h_instance: hinst,
-            h_icon: null_mut(),
+            h_icon,
             h_cursor: LoadCursorW(null_mut(), IDC_ARROW),
             hbr_background: (COLOR_BTNFACE + 1) as Hbrush,
             lpsz_menu_name: null(),
             lpsz_class_name: class_name.as_ptr(),
-            h_icon_sm: null_mut(),
+            h_icon_sm,
         };
         RegisterClassExW(&wc);
 

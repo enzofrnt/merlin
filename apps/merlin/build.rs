@@ -33,6 +33,9 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKVersion,DATA");
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
+        if cfg!(windows) {
+            compile_icon_resource();
+        }
     }
     // The build the command line and `zip-logs` name: the tag the checkout is
     // at, with -dirty for local changes (`git describe`);
@@ -109,6 +112,56 @@ fn newest_include(dir: &Path, newest: &mut Option<SystemTime>) {
             *newest = (*newest).max(modified(&path));
         }
     }
+}
+
+fn rc_exe() -> PathBuf {
+    if let Some(named) = std::env::var_os("RC").filter(|d| !d.is_empty()) {
+        return named.into();
+    }
+    #[cfg(windows)]
+    {
+        let kits = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
+        let mut found: Vec<PathBuf> = std::fs::read_dir(kits)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|version| version.path().join("x64").join("rc.exe"))
+            .filter(|exe| exe.is_file())
+            .collect();
+        found.sort();
+        if let Some(newest) = found.pop() {
+            return newest;
+        }
+    }
+    "rc.exe".into()
+}
+
+fn compile_icon_resource() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let rc_file = repo.join("assets").join("merlin.rc");
+    let ico_file = repo.join("assets").join("merlin.ico");
+    println!("cargo:rerun-if-changed={}", rc_file.display());
+    println!("cargo:rerun-if-changed={}", ico_file.display());
+    println!("cargo:rerun-if-env-changed=RC");
+    assert!(rc_file.is_file(), "missing {}", rc_file.display());
+    assert!(ico_file.is_file(), "missing {}", ico_file.display());
+    let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let res_out = out_dir.join("merlin.res");
+    let rc = rc_exe();
+    let run = Command::new(&rc)
+        .args(["/nologo", "/fo"])
+        .arg(&res_out)
+        .arg(&rc_file)
+        .output()
+        .unwrap_or_else(|e| panic!("rc.exe ({}) did not start: {e}; set RC if needed", rc.display()));
+    assert!(
+        run.status.success(),
+        "rc.exe failed on {}:\n{}{}",
+        rc_file.display(),
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    println!("cargo:rustc-link-arg-bins={}", res_out.display());
 }
 
 fn dxc() -> PathBuf {

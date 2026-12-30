@@ -1,0 +1,2 @@
+// MERLIN application icon (resource ID 1 = primary PE icon for Explorer, shortcuts, and Win32 windows).
+1 ICON "merlin.ico"
