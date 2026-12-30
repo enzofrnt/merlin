@@ -4,7 +4,7 @@
 
 > **Disclaimer:** This repository, its installer, and its releases contain **no third-party application files, code, or copyrighted assets**. You must supply your own legally obtained files. MERLIN is an independent open-source project (`GPL-3.0-or-later`).
 
-**[⬇ Download v0.0.1](https://github.com/neon-agi/merlin/releases)**: standalone installer (**`MERLIN-v0.0.1-Setup.exe`**) or portable ZIP (**`MERLIN-v0.0.1-portable-windows-x64.zip`**).
+**[⬇ Download v0.0.2](https://github.com/neon-agi/merlin/releases)**: standalone installer (**`MERLIN-v0.0.2-Setup.exe`**) or portable ZIP (**`MERLIN-v0.0.2-portable-windows-x64.zip`**).
 
 **Contents:** [Quick start](#quick-start) · [Supported hardware](#supported-hardware) · [Automated benchmarking](#automated-benchmarking) · [Hotkeys & configuration](#hotkeys--configuration) · [Build from source](#build-from-source)
 
@@ -27,12 +27,12 @@
 | **Drivers** | AMD Adrenalin **26.11+**, current NVIDIA Game Ready, or current Intel Arc driver |
 
 **Installer (recommended):**
-1. Download and run **`MERLIN-v0.0.1-Setup.exe`** from [Releases](https://github.com/neon-agi/merlin/releases).
+1. Download and run **`MERLIN-v0.0.2-Setup.exe`** from [Releases](https://github.com/neon-agi/merlin/releases).
 2. It detects your GPU/CPU, links your game folder without copying (`runner\game_dir.txt`), preserves existing saves and warm shader caches on upgrades, and offers the optional NVIDIA 2 GB Shader Heap Profile.
 3. Launch via **`launch.exe`** (or **Save & Launch** in `GameSetup.exe`).
 
 **Portable ZIP:**
-1. Extract **`MERLIN-v0.0.1-portable-windows-x64.zip`** (e.g. `D:\Games\MERLIN\`).
+1. Extract **`MERLIN-v0.0.2-portable-windows-x64.zip`** (e.g. `D:\Games\MERLIN\`).
 2. Run **`GameSetup.exe`**, select your game folder and preset, then start **`launch.exe`**.
 
 > **First launch:** shaders compile once (~10–25 min, progress on screen). Subsequent launches boot in ~8 seconds.
@@ -42,10 +42,10 @@
 
 ```powershell
 # Print detected GPU, CPU topology, DXR/EB status, and recommended preset
-.\MERLIN-v0.0.1-Setup.exe --probe
+.\MERLIN-v0.0.2-Setup.exe --probe
 
 # Unattended install with auto preset and optional NVIDIA 2 GB shader heap profile
-.\MERLIN-v0.0.1-Setup.exe --install-dir "D:\Games\MERLIN" --game-dir "D:\Games\MyApp\game" --preset auto --nv-profile
+.\MERLIN-v0.0.2-Setup.exe --install-dir "D:\Games\MERLIN" --game-dir "D:\Games\MyApp\game" --preset auto --nv-profile
 ```
 
 Valid `--preset` values: `auto`, `uma-auto`, `6gb`, `8gb`, `8gb-quality`, `12gb`, `16gb`, `4k`, `keep`.
@@ -207,7 +207,7 @@ rustc @flags installer\main.rs   -o target\installer\MERLIN-Setup.exe
 powershell -ExecutionPolicy Bypass -File .\tools\make-portable.ps1
 
 # 4. Package installer, portable ZIP & SHA-256 checksums
-powershell -ExecutionPolicy Bypass -File .\tools\package-release.ps1 -Version v0.0.1
+powershell -ExecutionPolicy Bypass -File .\tools\package-release.ps1 -Version v0.0.2
 ```
 
 ---

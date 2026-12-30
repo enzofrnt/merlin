@@ -2,6 +2,18 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [v0.0.2 — MERLIN] - 2026-12-30
+
+### Changed
+- **Opt-In Memory Safeguards:** `safeguards` now defaults to `off` for native console fidelity. Added a positive **Safeguards** checkbox in `GameSetup.exe` and `MERLIN-Setup.exe` (unchecked by default), plus a one-time launch prompt in `launch.exe` when tight hardware is detected (`<= 8 GB` discrete VRAM, `<= 16 GB` discrete OS RAM, or `< 24 GB` unified memory).
+- **Adaptive Mip Residency Streaming Budget:** `DEFAULT_FRAME_BUDGET_US` now defaults to `0` (unlimited native streaming rate). When Safeguards is enabled, startup automatically tunes `MERLIN_MIPS_FRAME_BUDGET_US` (`3_000` µs on tight hardware, `4_000` µs on 12 GB discrete / 24–27 GB UMA, `6_000` µs on 16 GB+ discrete / 28 GB+ UMA).
+- **Streamlined Runtime & Attribution:** Removed optional HDR tone mapping, Anti-Lag 2, PlayStation HID, NIS, and optional weather/ultrawide modules; updated `CREDITS.md` (now bundled in releases) and cleaned leftover identifier and documentation references.
+
+### Fixed
+- **Console Secondary Mip LOD Bias Parity:** `sampler.rs` now honors finite console secondary mip bias (`words[12]`) in `default` and `16x` filtering modes while keeping the extra `-0.5` sharp upscaler fallback exclusive to `16x-sharp`.
+- **Source-Built `char_graph` Compute Shaders:** Replaced precompiled `trunk.dxil` and `wide.dxil` with full HLSL source (`crates/merlin-gpu/src/char_graph/char_graph.hlsl`) compiled at build time via `dxc`.
+- **Auditable Pipeline Variant Manifest:** Replaced opaque `known-variants.bin` with plain-text `known-variants.txt` (626 shader-hash and D3D12 PSO state records), encoded byte-for-byte into `OUT_DIR` at build time.
+
 ## [v0.0.1 — MERLIN] - 2026-12-29
 
 Initial public release of **MERLIN** (`merlin`), a multi-vendor DirectX 12 & Direct-UMA compatibility runtime for Windows 11 x64.
