@@ -63,7 +63,7 @@ fn ensure_first_run_configured(runner_dir: &Path, data_dir: &Path, hw: &hw_detec
     let (vendor_opts, vendor_settings) = hw_detect::vendor_and_cpu_overrides(&hw.gpu, hw.cpu_tuning);
 
     upsert_ini_key(&opts_path, "configured", "1");
-    upsert_ini_key(&opts_path, "safeguards", "on");
+    upsert_ini_key(&opts_path, "safeguards", "off");
     upsert_ini_key(&opts_path, "four_k_output_test", "off");
     upsert_ini_key(&opts_path, "ram_tier", ram.key());
     upsert_ini_key(&opts_path, "vram_tier", vram.key());
@@ -129,7 +129,11 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const EXIT_RELAUNCH: i32 = 75;
 const EXIT_BENCHMARK: i32 = 76;
 const MB_OK: u32 = 0x0000_0000;
+const MB_YESNO: u32 = 0x0000_0004;
 const MB_ICONERROR: u32 = 0x0000_0010;
+const MB_ICONWARNING: u32 = 0x0000_0030;
+const MB_DEFBUTTON1: u32 = 0x0000_0000;
+const IDYES: i32 = 6;
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -144,6 +148,43 @@ fn show_error(title: &str, message: &str) {
     // SAFETY: null-terminated UTF-16 buffers valid for the duration of the call.
     unsafe {
         MessageBoxW(core::ptr::null_mut(), m.as_ptr(), t.as_ptr(), MB_OK | MB_ICONERROR);
+    }
+}
+
+fn ask_yes_no(title: &str, message: &str) -> bool {
+    let mut t: Vec<u16> = std::ffi::OsStr::new(title).encode_wide().collect();
+    t.push(0);
+    let mut m: Vec<u16> = std::ffi::OsStr::new(message).encode_wide().collect();
+    m.push(0);
+    // SAFETY: null-terminated UTF-16 buffers valid for the duration of the call.
+    unsafe {
+        MessageBoxW(
+            core::ptr::null_mut(),
+            m.as_ptr(),
+            t.as_ptr(),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON1,
+        ) == IDYES
+    }
+}
+
+fn maybe_prompt_tight_hardware_safeguards(options_path: &Path, hw: &hw_detect::HardwareReport) {
+    let opts = parse_options(options_path);
+    let safeguards_on = matches!(opt(&opts, "safeguards", "off"), "1" | "on" | "true" | "enabled");
+    if safeguards_on || opt(&opts, "safeguards_prompted", "0") == "1" {
+        return;
+    }
+    let Some(reason) = safeguards::needs_tight_hardware_safeguards(&caps_from_hw(hw)) else {
+        return;
+    };
+    let enable = ask_yes_no(
+        "MERLIN — Enable Memory Safeguards?",
+        &format!(
+            "Tight hardware detected ({reason}).\n\nEnabling Safeguards helps prevent out-of-memory crashes and stutters by applying WDDM VRAM/RAM limits, mip-streaming frame pacing, and automatic memory recovery.\n\nEnable Safeguards now?\n(You can toggle Safeguards anytime in GameSetup.exe)"
+        ),
+    );
+    upsert_ini_key(options_path, "safeguards_prompted", "1");
+    if enable {
+        upsert_ini_key(options_path, "safeguards", "on");
     }
 }
 
@@ -350,10 +391,11 @@ fn run() -> Result<(i32, String), String> {
 
     let hw = hw_detect::detect_hardware();
     ensure_first_run_configured(&runner_dir, &data_dir, &hw);
+    maybe_prompt_tight_hardware_safeguards(&options_path, &hw);
 
     loop {
         let opts = parse_options(&options_path);
-        let safeguards_on = !matches!(opt(&opts, "safeguards", "on"), "0" | "off" | "false" | "disabled");
+        let safeguards_on = matches!(opt(&opts, "safeguards", "off"), "1" | "on" | "true" | "enabled");
         let four_k_test = matches!(opt(&opts, "four_k_output_test", "off"), "1" | "on" | "true");
         let caps = caps_from_hw(&hw);
         let card_budget_mb = opt(&opts, "card_budget", "default")

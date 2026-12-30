@@ -612,8 +612,10 @@ fn set_levels(handle: u64, first: u32) {
 /// drops, then its loads, then the count and the job moved to the reading
 /// list, stamped with the reader's issued sequence.
 /// Default per-frame render-thread budget for `residency_update` (microseconds).
-/// Override with `MERLIN_MIPS_FRAME_BUDGET_US` (`0` = unlimited / disabled).
-const DEFAULT_FRAME_BUDGET_US: u64 = 3_000;
+/// `0` = unlimited (native console mip streaming rate); when Safeguards is enabled,
+/// startup automatically tunes `MERLIN_MIPS_FRAME_BUDGET_US` to `3_000`–`6_000` us.
+/// Override explicitly with `MERLIN_MIPS_FRAME_BUDGET_US` (`0` / `off` = unlimited).
+const DEFAULT_FRAME_BUDGET_US: u64 = 0;
 
 fn parse_frame_budget_us(raw: Option<&str>) -> u64 {
     let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
@@ -2796,7 +2798,9 @@ mod budget_tests {
     #[test]
     fn frame_budget_parses_and_defers_only_after_budget() {
         assert_eq!(parse_frame_budget_us(None), DEFAULT_FRAME_BUDGET_US);
+        assert_eq!(DEFAULT_FRAME_BUDGET_US, 0);
         assert_eq!(parse_frame_budget_us(Some("off")), 0);
+        assert_eq!(parse_frame_budget_us(Some("3000")), 3000);
         assert_eq!(parse_frame_budget_us(Some("5000")), 5000);
 
         let b = FrameBudget::new();

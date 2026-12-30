@@ -1248,7 +1248,7 @@ const ID_CB_RAM_TIER: i32 = 112;
 const ID_CB_VRAM_TIER: i32 = 113;
 const ID_CB_RES: i32 = 114;
 const ID_CHK_4K_TEST: i32 = 115;
-const ID_CHK_UNSAFE: i32 = 116;
+const ID_CHK_SAFEGUARDS: i32 = 116;
 const ID_CHK_KEEP_SETTINGS: i32 = 117;
 
 static INST_SYNCING: AtomicBool = AtomicBool::new(false);
@@ -1375,7 +1375,7 @@ fn inst_sync(hwnd: Hwnd, ui: &UiState, init: bool) {
         return;
     }
     let caps = caps_from_hw(&ui.hw);
-    let safeguards_on = !inst_is_checked(hwnd, ID_CHK_UNSAFE);
+    let safeguards_on = inst_is_checked(hwnd, ID_CHK_SAFEGUARDS);
     let four_k_test = inst_is_checked(hwnd, ID_CHK_4K_TEST);
     let keep = inst_is_checked(hwnd, ID_CHK_KEEP_SETTINGS);
 
@@ -1430,9 +1430,9 @@ fn inst_sync(hwnd: Hwnd, ui: &UiState, init: bool) {
         } else if four_k_test {
             format!("4K Output Test: 3840x2160 Quality (FG off, Series X) • WDDM VRAM {budget} • Stream {stream}")
         } else if !safeguards_on {
-            format!("Safeguards DISABLED: {} • {} • {} • WDDM VRAM {budget}", ram.label(), vram.label(), res.resolution_str())
+            format!("Safeguards OFF: {} • {} • {} • WDDM VRAM {budget}", ram.label(), vram.label(), res.resolution_str())
         } else {
-            format!("Safe preset: {} • {} • {} • WDDM VRAM {budget} • Stream {stream}", plan.console, plan.resolution.resolution_str(), plan.upscaler_mode)
+            format!("Safeguards ON: {} • {} • {} • WDDM VRAM {budget} • Stream {stream}", plan.console, plan.resolution.resolution_str(), plan.upscaler_mode)
         };
         set_control_text(hwnd, ID_EDIT_LOG, &mode);
     }
@@ -1702,9 +1702,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                     18, 306, 236, 22, ID_CHK_4K_TEST, ui.font_bold,
                 );
                 make_child(
-                    hwnd, hinst, "BUTTON", "Disable safeguards",
+                    hwnd, hinst, "BUTTON", "Enable Safeguards",
                     WS_TABSTOP | BS_AUTOCHECKBOX, 0,
-                    264, 306, 148, 22, ID_CHK_UNSAFE, ui.font_regular,
+                    264, 306, 148, 22, ID_CHK_SAFEGUARDS, ui.font_regular,
                 );
                 make_child(
                     hwnd, hinst, "BUTTON", "Keep existing settings.ini (upgrade runtime only)",
@@ -1785,7 +1785,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                 return 0;
             }
             match id {
-                ID_CHK_4K_TEST | ID_CHK_UNSAFE | ID_CHK_KEEP_SETTINGS => {
+                ID_CHK_4K_TEST | ID_CHK_SAFEGUARDS | ID_CHK_KEEP_SETTINGS => {
                     if let Some(ui) = UI.get() {
                         inst_sync(hwnd, ui, false);
                     }
@@ -1810,7 +1810,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                         return 0;
                     }
                     let game_text = get_control_text(hwnd, ID_EDIT_GAME);
-                    let safeguards_on = !inst_is_checked(hwnd, ID_CHK_UNSAFE);
+                    let safeguards_on = inst_is_checked(hwnd, ID_CHK_SAFEGUARDS);
                     let four_k_test = inst_is_checked(hwnd, ID_CHK_4K_TEST);
                     let keep_existing = inst_is_checked(hwnd, ID_CHK_KEEP_SETTINGS);
                     let caps = caps_from_hw(&ui.hw);

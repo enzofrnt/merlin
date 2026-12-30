@@ -874,7 +874,7 @@ fn normalize_texture_detail(raw: &str) -> &'static str {
 const ID_CB_RAM_TIER: i32 = 203;
 const ID_CB_VRAM_TIER: i32 = 204;
 const ID_CHK_4K_TEST: i32 = 205;
-const ID_CHK_UNSAFE: i32 = 206;
+const ID_CHK_SAFEGUARDS: i32 = 206;
 const ID_GRP_MEMORY: i32 = 207;
 
 const ID_CB_RES: i32 = 210;
@@ -941,7 +941,7 @@ fn dirty_bit(id: i32) -> Option<u32> {
         ID_CB_RECTHREADS => Some(24),
         ID_EDIT_GAMEDIR => Some(25),
         ID_CHK_4K_TEST => Some(26),
-        ID_CHK_UNSAFE => Some(27),
+        ID_CHK_SAFEGUARDS => Some(27),
         _ => None,
     }
 }
@@ -974,7 +974,7 @@ const ALL_TRACKED_IDS: [i32; 28] = [
     ID_CB_RECTHREADS,
     ID_EDIT_GAMEDIR,
     ID_CHK_4K_TEST,
-    ID_CHK_UNSAFE,
+    ID_CHK_SAFEGUARDS,
 ];
 
 // ============================================================================
@@ -1010,7 +1010,7 @@ struct FormValues {
     rec_threads: String,
     game_dir: String,
     benchmark_mode: bool,
-    disable_safeguards: bool,
+    safeguards_on: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1088,7 +1088,7 @@ fn compute_dirty_mask(committed: &FormValues, current: &FormValues) -> u64 {
     mark(ID_CB_RECTHREADS, committed.rec_threads != current.rec_threads);
     mark(ID_EDIT_GAMEDIR, committed.game_dir.trim() != current.game_dir.trim());
     mark(ID_CHK_4K_TEST, committed.benchmark_mode != current.benchmark_mode);
-    mark(ID_CHK_UNSAFE, committed.disable_safeguards != current.disable_safeguards);
+    mark(ID_CHK_SAFEGUARDS, committed.safeguards_on != current.safeguards_on);
     mask
 }
 
@@ -1296,11 +1296,10 @@ fn preset_defaults_for(
     ram: safeguards::RamTier,
     vram: safeguards::VramTier,
     requested_res: &str,
-    disable_safeguards: bool,
+    safeguards_on: bool,
     benchmark_mode: bool,
     game_dir: String,
 ) -> FormValues {
-    let safeguards_on = !disable_safeguards;
     let resolution = if benchmark_mode {
         "3840x2160".to_owned()
     } else {
@@ -1368,7 +1367,7 @@ fn preset_defaults_for(
         rec_threads: "default".to_owned(),
         game_dir,
         benchmark_mode,
-        disable_safeguards,
+        safeguards_on,
     };
     reconcile_constraints(caps, &mut v);
     v
@@ -1376,7 +1375,7 @@ fn preset_defaults_for(
 
 /// Validates active selections against allowed lists without clobbering unrelated fields.
 fn reconcile_constraints(caps: &safeguards::HardwareCaps, current: &mut FormValues) -> safeguards::SafePlan {
-    let safeguards_on = !current.disable_safeguards;
+    let safeguards_on = current.safeguards_on;
 
     let ram_items = allowed_ram_items(caps, safeguards_on);
     current.ram_tier = first_or_keep(&ram_items, &current.ram_tier);
@@ -1468,7 +1467,7 @@ fn save_values_to_disk(
     vals: &FormValues,
 ) -> Result<(), String> {
     let caps = caps_from_hw(hw);
-    let safeguards_on = !vals.disable_safeguards;
+    let safeguards_on = vals.safeguards_on;
     let ram = safeguards::RamTier::from_key(&vals.ram_tier)
         .unwrap_or_else(|| safeguards::RamTier::detect(caps.os_ram_mb));
     let vram = safeguards::VramTier::from_key(&vals.vram_tier)
@@ -1582,6 +1581,7 @@ fn save_values_to_disk(
         &[
             ("configured", "1"),
             ("safeguards", if safeguards_on { "on" } else { "off" }),
+            ("safeguards_prompted", "1"),
             ("four_k_output_test", if vals.benchmark_mode { "on" } else { "off" }),
             ("ram_tier", ram.key()),
             ("vram_tier", vram.key()),
@@ -1666,7 +1666,7 @@ fn load_or_init_from_disk(
         m.get(k).cloned().unwrap_or_else(|| def.to_owned())
     };
 
-    let safeguards_on = !matches!(ini_val(&opts, "safeguards", "on").as_str(), "0" | "off" | "false" | "disabled");
+    let safeguards_on = matches!(ini_val(&opts, "safeguards", "off").as_str(), "1" | "on" | "true" | "enabled");
     let benchmark_mode = matches!(ini_val(&opts, "four_k_output_test", "off").as_str(), "1" | "on" | "true");
     let ram_tier = ini_val(&opts, "ram_tier", safeguards::RamTier::detect(caps.os_ram_mb).key());
     let vram_tier = ini_val(
@@ -1738,7 +1738,7 @@ fn load_or_init_from_disk(
         rec_threads: ini_val(&opts, "recording_threads", "default"),
         game_dir,
         benchmark_mode,
-        disable_safeguards: !safeguards_on,
+        safeguards_on,
     };
     reconcile_constraints(&caps, &mut vals);
     (vals, false, None)
@@ -1927,7 +1927,7 @@ fn render_ui_from_state(hwnd: Hwnd, ui: &UiState) {
     let (dirty_mask, dirty_changed, status_text, mem_editable, bm_mode, fg_ok, fsr_ok, up_mode_ok, lat_ok) = {
         let mut st = ui.state.lock().unwrap_or_else(|e| e.into_inner());
         let plan = reconcile_constraints(&caps, &mut st.current);
-        let safeguards_on = !st.current.disable_safeguards;
+        let safeguards_on = st.current.safeguards_on;
         let bm = st.current.benchmark_mode;
 
         let ram_items = allowed_ram_items(&caps, safeguards_on);
@@ -1973,7 +1973,7 @@ fn render_ui_from_state(hwnd: Hwnd, ui: &UiState) {
 
         let _ = ram_tier;
         set_checked(hwnd, ID_CHK_4K_TEST, cur.benchmark_mode);
-        set_checked(hwnd, ID_CHK_UNSAFE, cur.disable_safeguards);
+        set_checked(hwnd, ID_CHK_SAFEGUARDS, cur.safeguards_on);
         set_control_text(hwnd, ID_EDIT_GAMEDIR, &cur.game_dir);
 
         let new_mask = compute_dirty_mask(&st.committed, &st.current);
@@ -1984,12 +1984,12 @@ fn render_ui_from_state(hwnd: Hwnd, ui: &UiState) {
         let stream_lbl = if plan.stream_budget_mb == 0 { "default".to_owned() } else { format!("{} MB", plan.stream_budget_mb) };
         let status = if new_mask != 0 {
             let count = new_mask.count_ones();
-            let prefix = if bm { "Benchmark Mode (4K)" } else if cur.disable_safeguards { "Safeguards OFF" } else { "Safeguards ON" };
+            let prefix = if bm { "Benchmark Mode (4K)" } else if cur.safeguards_on { "Safeguards ON" } else { "Safeguards OFF" };
             format!("{count} unsaved change(s) highlighted in yellow — click Apply to save or Cancel to discard.  [{prefix} • {} • VRAM {budget_lbl}]", cur.resolution)
         } else if let Some(msg) = st.status_override.take() {
             msg
-        } else if cur.disable_safeguards {
-            "Safeguards DISABLED — manual override active (you may exceed VRAM/RAM limits).".to_owned()
+        } else if !cur.safeguards_on {
+            "Safeguards OFF — full native defaults & manual overrides active.".to_owned()
         } else if bm {
             format!("Benchmark Mode (4K): 3840x2160 Quality (FG off, Series X) • WDDM VRAM {budget_lbl} • Stream {stream_lbl}")
         } else {
@@ -2025,9 +2025,9 @@ fn render_ui_from_state(hwnd: Hwnd, ui: &UiState) {
         hwnd,
         ID_GRP_MEMORY,
         if mem_editable {
-            "Advanced Memory Limits (Manual Override Active)"
+            "Advanced Memory Limits (Manual — Safeguards OFF)"
         } else {
-            "Advanced Memory Limits (Auto — Safeguards Active)"
+            "Advanced Memory Limits (Auto — Safeguards ON)"
         },
     );
     set_control_text(hwnd, ID_LBL_STATUS, &status_text);
@@ -2274,7 +2274,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                 make_labeled_combo(hwnd, hinst, "HUD Opacity:", lx, y0 + p * 10, lw, cw, ID_CB_HUDOPACITY, ui.font_regular);
 
                 // Right Group: Memory, Visuals, CPU & Startup
-                make_child(hwnd, hinst, "BUTTON", "Advanced Memory Limits (Auto — Safeguards Active)", BS_GROUPBOX, 0, 446, 152, 420, 334, ID_GRP_MEMORY, ui.font_bold);
+                make_child(hwnd, hinst, "BUTTON", "Advanced Memory Limits (Manual — Safeguards OFF)", BS_GROUPBOX, 0, 446, 152, 420, 334, ID_GRP_MEMORY, ui.font_bold);
                 let rx = 458;
                 let rlw = 118;
                 let rcw = 274;
@@ -2319,9 +2319,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                     16, 579, 238, 24, ID_CHK_4K_TEST, ui.font_bold,
                 );
                 make_child(
-                    hwnd, hinst, "BUTTON", "Disable safeguards (unlock all)",
+                    hwnd, hinst, "BUTTON", "Safeguards (VRAM/RAM protection)",
                     WS_TABSTOP | BS_AUTOCHECKBOX, 0,
-                    260, 579, 212, 24, ID_CHK_UNSAFE, ui.font_regular,
+                    260, 579, 222, 24, ID_CHK_SAFEGUARDS, ui.font_regular,
                 );
 
                 if ui.hw.gpu.vendor.is_nvidia() {
@@ -2441,7 +2441,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                             .unwrap_or_else(|| safeguards::RamTier::detect(caps.os_ram_mb));
                         let vram = safeguards::VramTier::from_key(&st.current.vram_tier)
                             .unwrap_or_else(|| safeguards::VramTier::detect(caps.is_uma, caps.dedicated_mb, caps.total_uma_mb));
-                        let req_res = if id == ID_CB_VRAM_TIER && !st.current.disable_safeguards {
+                        let req_res = if id == ID_CB_VRAM_TIER && st.current.safeguards_on {
                             clamp_resolution_for_vram(&caps, vram, &st.current.resolution, true)
                         } else {
                             st.current.resolution.clone()
@@ -2452,7 +2452,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                             ram,
                             vram,
                             &req_res,
-                            st.current.disable_safeguards,
+                            st.current.safeguards_on,
                             st.current.benchmark_mode,
                             st.current.game_dir.clone(),
                         );
@@ -2501,11 +2501,11 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                     }
                     render_ui_from_state(hwnd, ui);
                 }
-                ID_CHK_UNSAFE => {
-                    let checked = is_checked(hwnd, ID_CHK_UNSAFE);
+                ID_CHK_SAFEGUARDS => {
+                    let checked = is_checked(hwnd, ID_CHK_SAFEGUARDS);
                     {
                         let mut st = ui.state.lock().unwrap_or_else(|e| e.into_inner());
-                        st.current.disable_safeguards = checked;
+                        st.current.safeguards_on = checked;
                     }
                     render_ui_from_state(hwnd, ui);
                 }
@@ -2919,7 +2919,7 @@ mod tests {
             safeguards::RamTier::Gb8,
             safeguards::VramTier::Gb6,
             "1920x1080",
-            false,
+            true,
             false,
             "D:\\Game".to_owned(),
         );
@@ -3073,6 +3073,32 @@ mod tests {
         assert_eq!(set3.get("frame_generator").map(String::as_str), Some("default"));
         let (reloaded3, _, _) = load_or_init_from_disk(&tmp, &hw, PresetId::UmaAuto);
         assert_eq!(reloaded3.frame_generator, "auto");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn default_first_run_sets_safeguards_off_and_persists_toggle() {
+        let hw = test_hw_amd_uma();
+        let tmp = env::temp_dir().join(format!("merlin-gs-safeguards-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("runner").join("data").join("7952987A")).unwrap();
+
+        let (initial, auto_init, err) = load_or_init_from_disk(&tmp, &hw, PresetId::UmaAuto);
+        assert!(auto_init);
+        assert!(err.is_none());
+        assert!(!initial.safeguards_on);
+        let opts1 = parse_ini(&tmp.join("runner").join("options.ini"));
+        assert_eq!(opts1.get("safeguards").map(String::as_str), Some("off"));
+
+        let mut updated = initial;
+        updated.safeguards_on = true;
+        save_values_to_disk(&tmp, &hw, PresetId::UmaAuto, &updated).unwrap();
+        let opts2 = parse_ini(&tmp.join("runner").join("options.ini"));
+        assert_eq!(opts2.get("safeguards").map(String::as_str), Some("on"));
+        assert_eq!(opts2.get("safeguards_prompted").map(String::as_str), Some("1"));
+        let (reloaded, _, _) = load_or_init_from_disk(&tmp, &hw, PresetId::UmaAuto);
+        assert!(reloaded.safeguards_on);
 
         let _ = fs::remove_dir_all(&tmp);
     }

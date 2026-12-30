@@ -44,11 +44,11 @@ fn apply_runtime_safeguards(
 
     let options_ini = find_options_ini();
     let safeguards_on = match std::env::var("MERLIN_SAFEGUARDS").ok() {
-        Some(v) => !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "disabled"),
+        Some(v) => matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "enabled"),
         None => options_ini
             .as_deref()
             .and_then(|p| read_ini_key(p, "safeguards"))
-            .is_none_or(|v| !matches!(v.to_ascii_lowercase().as_str(), "0" | "off" | "false" | "disabled")),
+            .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "on" | "true" | "enabled")),
     };
     let four_k_test = std::env::var("MERLIN_4K_OUTPUT_TEST").ok().is_some_and(|v| v.trim() == "1")
         || options_ini
@@ -65,6 +65,8 @@ fn apply_runtime_safeguards(
         println!("safeguards     disabled (safeguards = off)");
         return (console, stream_budget, card_budget);
     }
+    // SAFETY: startup before worker threads read the environment.
+    unsafe { std::env::set_var("MERLIN_SAFEGUARDS", "on") };
 
     let hw = hw_detect::detect_hardware();
     let caps = safeguards::HardwareCaps {
@@ -78,6 +80,14 @@ fn apply_runtime_safeguards(
         is_rdna4: hw.gpu.vendor.is_rdna4(),
         is_intel: hw.gpu.vendor.is_intel(),
     };
+    if std::env::var_os("MERLIN_MIPS_FRAME_BUDGET_US").is_none() {
+        let budget = safeguards::mips_frame_budget_us(&caps, true);
+        if budget > 0 {
+            // SAFETY: startup before worker threads read the environment.
+            unsafe { std::env::set_var("MERLIN_MIPS_FRAME_BUDGET_US", budget.to_string()) };
+            println!("safeguards     mip residency frame budget = {budget} us");
+        }
+    }
     let requested_res = std::env::var("MERLIN_RESOLUTION")
         .ok()
         .or_else(|| read_ini_key(settings_path, "resolution"))

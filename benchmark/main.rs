@@ -2561,9 +2561,9 @@ fn execute() -> Result<(), String> {
         })
     };
     let banner_safeguards_on = if is_4k_submission {
-        !(cfg.custom_settings && matches!(opt(&base_opts, "safeguards", "on"), "off" | "0" | "false"))
+        !cfg.custom_settings || matches!(opt(&base_opts, "safeguards", "off"), "on" | "1" | "true" | "enabled")
     } else {
-        !matches!(opt(&base_opts, "safeguards", "on"), "off" | "0" | "false")
+        matches!(opt(&base_opts, "safeguards", "off"), "on" | "1" | "true" | "enabled")
     };
     println!("================================================================");
     println!("  MERLIN Automated Benchmark Runner");
@@ -2772,9 +2772,9 @@ fn execute() -> Result<(), String> {
             })
         };
         let safeguards_on = if is_4k_submission {
-            !(cfg.custom_settings && matches!(opt(&base_opts, "safeguards", "on"), "off" | "0" | "false"))
+            !cfg.custom_settings || matches!(opt(&base_opts, "safeguards", "off"), "on" | "1" | "true" | "enabled")
         } else {
-            !matches!(opt(&base_opts, "safeguards", "on"), "off" | "0" | "false")
+            matches!(opt(&base_opts, "safeguards", "off"), "on" | "1" | "true" | "enabled")
         };
         let use_4k = is_4k_submission;
         let active_data = prepare_run_data(
@@ -2890,9 +2890,9 @@ fn execute() -> Result<(), String> {
             })
         };
         let safeguards_on = if is_4k_submission {
-            !(cfg.custom_settings && matches!(opt(&opts, "safeguards", "on"), "off" | "0" | "false"))
+            !cfg.custom_settings || matches!(opt(&opts, "safeguards", "off"), "on" | "1" | "true" | "enabled")
         } else {
-            !matches!(opt(&opts, "safeguards", "on"), "off" | "0" | "false")
+            matches!(opt(&opts, "safeguards", "off"), "on" | "1" | "true" | "enabled")
         };
         let use_4k = is_4k_submission;
 

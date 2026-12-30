@@ -473,6 +473,56 @@ pub fn reflex_supported(caps: &HardwareCaps) -> bool {
     caps.is_nvidia_rtx
 }
 
+/// Returns a human-readable reason when detected hardware is tight enough that
+/// opt-in memory Safeguards are recommended, or `None` on comfortable systems.
+pub fn needs_tight_hardware_safeguards(caps: &HardwareCaps) -> Option<String> {
+    let total_uma = if caps.total_uma_mb > 0 {
+        caps.total_uma_mb
+    } else {
+        caps.os_ram_mb
+    };
+    if caps.is_uma {
+        if total_uma < 24_000 {
+            return Some(format!(
+                "{:.0} GB unified memory (< 24 GB)",
+                total_uma as f64 / 1024.0
+            ));
+        }
+        return None;
+    }
+    let ram = RamTier::detect(caps.os_ram_mb);
+    let vram = VramTier::detect(false, caps.dedicated_mb, caps.total_uma_mb);
+    let mut reasons = Vec::new();
+    if matches!(vram, VramTier::Gb6 | VramTier::Gb8) {
+        reasons.push(format!("{} VRAM", vram.label()));
+    }
+    if matches!(ram, RamTier::Gb8 | RamTier::Gb16) {
+        reasons.push(format!("{} OS RAM", ram.label()));
+    }
+    (!reasons.is_empty()).then(|| reasons.join(" & "))
+}
+
+/// Recommended per-frame render-thread mip residency budget in microseconds.
+/// Returns `0` (unlimited / native streaming rate) when Safeguards is off.
+pub fn mips_frame_budget_us(caps: &HardwareCaps, safeguards_on: bool) -> u64 {
+    if !safeguards_on {
+        return 0;
+    }
+    if needs_tight_hardware_safeguards(caps).is_some() {
+        return 3_000;
+    }
+    let total_uma = if caps.total_uma_mb > 0 {
+        caps.total_uma_mb
+    } else {
+        caps.os_ram_mb
+    };
+    let vram = VramTier::detect(caps.is_uma, caps.dedicated_mb, caps.total_uma_mb);
+    if vram == VramTier::Gb12 || (caps.is_uma && total_uma < 28_000) {
+        return 4_000;
+    }
+    6_000
+}
+
 /// Whether a dropdown candidate rank is selectable under current safeguard mode.
 pub fn is_tier_allowed(detected_rank: u8, candidate_rank: u8, safeguards_on: bool) -> bool {
     !safeguards_on || candidate_rank <= detected_rank
@@ -802,5 +852,62 @@ mod tests {
         let p_uma = derive_plan(&large_amd_uma, RamTier::Gb8, VramTier::Gb6, ResolutionTier::P1080, false);
         assert_eq!(p_uma.stream_budget_mb, 1_800);
         assert_eq!(p_uma.alias_share, "off");
+    }
+
+    #[test]
+    fn tight_hardware_detection_and_mips_budget_scaling() {
+        let strix_halo_32gb = HardwareCaps {
+            is_uma: true,
+            dedicated_mb: 16_206,
+            os_ram_mb: 16_384,
+            total_uma_mb: 32_768,
+            is_amd: true,
+            ..Default::default()
+        };
+        assert_eq!(needs_tight_hardware_safeguards(&strix_halo_32gb), None);
+        assert_eq!(mips_frame_budget_us(&strix_halo_32gb, false), 0);
+        assert_eq!(mips_frame_budget_us(&strix_halo_32gb, true), 6_000);
+
+        let dgpu_16gb_32gb = HardwareCaps {
+            is_uma: false,
+            dedicated_mb: 16_384,
+            os_ram_mb: 32_768,
+            ..Default::default()
+        };
+        assert_eq!(needs_tight_hardware_safeguards(&dgpu_16gb_32gb), None);
+        assert_eq!(mips_frame_budget_us(&dgpu_16gb_32gb, false), 0);
+        assert_eq!(mips_frame_budget_us(&dgpu_16gb_32gb, true), 6_000);
+
+        let dgpu_12gb_32gb = HardwareCaps {
+            is_uma: false,
+            dedicated_mb: 12_288,
+            os_ram_mb: 32_768,
+            ..Default::default()
+        };
+        assert_eq!(needs_tight_hardware_safeguards(&dgpu_12gb_32gb), None);
+        assert_eq!(mips_frame_budget_us(&dgpu_12gb_32gb, false), 0);
+        assert_eq!(mips_frame_budget_us(&dgpu_12gb_32gb, true), 4_000);
+
+        let dgpu_8gb_16gb = HardwareCaps {
+            is_uma: false,
+            dedicated_mb: 8_192,
+            os_ram_mb: 16_384,
+            ..Default::default()
+        };
+        assert!(needs_tight_hardware_safeguards(&dgpu_8gb_16gb).is_some());
+        assert_eq!(mips_frame_budget_us(&dgpu_8gb_16gb, false), 0);
+        assert_eq!(mips_frame_budget_us(&dgpu_8gb_16gb, true), 3_000);
+
+        let uma_16gb = HardwareCaps {
+            is_uma: true,
+            dedicated_mb: 4_096,
+            os_ram_mb: 16_384,
+            total_uma_mb: 16_384,
+            is_amd: true,
+            ..Default::default()
+        };
+        assert!(needs_tight_hardware_safeguards(&uma_16gb).is_some());
+        assert_eq!(mips_frame_budget_us(&uma_16gb, false), 0);
+        assert_eq!(mips_frame_budget_us(&uma_16gb, true), 3_000);
     }
 }

@@ -171,7 +171,7 @@ Launch via **`benchmark.exe`**, **`launch.exe --benchmark`**, or the in-game **`
 | **`gpu_pacer`** | `options.ini` | `off` | Optional title-frame GPU pacer when Anti-Lag 2 & FG are off |
 | **`ace_compute` / `fence_wait`** | `options.ini` / `F9` | `default` | Hardware ACE compute queue & blocking `WaitOnAddress` fence wait |
 | **`recording_threads`** | `options.ini` / `F9` / `GameSetup` | `default` | `default` (`8T-SQ`), `5` (with async compute), `6`, `7`, or `8` |
-| **`safeguards`** | `options.ini` / `GameSetup` | `on` | WDDM VRAM/RAM startup clamp and live watchdog (skips VRAM downgrades when dedicated VRAM has headroom) |
+| **`safeguards`** | `options.ini` / `GameSetup` | `off` | Opt-in WDDM VRAM/RAM startup clamp, mip-streaming frame pacing, and live watchdog (prompted once on tight hardware; skips VRAM downgrades when dedicated VRAM has headroom) |
 
 **Stability notes (verified on AMD Strix Halo / Radeon 8060S):**
 - Keep `fsr_version = default` (or `3.1.6` on RDNA 1–3.5 APUs) to avoid slow FP8 fallback.

@@ -70,13 +70,13 @@ pub fn is_4k_output_test() -> bool {
     *TEST4K.get_or_init(|| env_trimmed("MERLIN_4K_OUTPUT_TEST") == "1")
 }
 
-/// Whether automatic VRAM/RAM safeguards are enabled (`MERLIN_SAFEGUARDS`, default ON).
+/// Whether automatic VRAM/RAM safeguards are enabled (`MERLIN_SAFEGUARDS`, default OFF — opt-in).
 pub fn safeguards_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        !matches!(
+        matches!(
             env_trimmed("MERLIN_SAFEGUARDS").to_ascii_lowercase().as_str(),
-            "0" | "off" | "false" | "disabled"
+            "1" | "on" | "true" | "enabled"
         )
     })
 }
