@@ -114,6 +114,7 @@ pub mod root;
 pub mod rootsize;
 mod rt;
 pub mod run_info;
+pub mod screenshots;
 #[path = "../../../tools/safeguards.rs"]
 pub mod safeguards;
 mod sampler;

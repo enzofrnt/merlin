@@ -48,6 +48,7 @@ pub use registry::{HleExport, HleModule, registry};
 pub use merlin_gpu::bvh;
 pub use merlin_gpu::cardmem;
 pub use merlin_gpu::cardzones;
+pub use merlin_gpu::screenshots;
 pub use merlin_gpu::char_graph;
 pub use merlin_gpu::dittosr;
 pub use merlin_gpu::dlss;

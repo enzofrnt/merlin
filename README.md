@@ -109,7 +109,7 @@ All **`>= 8 GB` discrete** and **`>= 24 GB` UMA** presets use **lossless Xbox Se
 
 ## Automated benchmarking (Powered by VIrage)
 
-Benchmarking is **Powered by [VIrage](https://github.com/VIrage-bench/VIrage)** (`GPL-3.0-or-later`). Official MERLIN releases bundle the unmodified VIrage headless package (`v1.0.1+`, including `LICENSE`, `THIRD_PARTY_LICENSES.txt`, and `SOURCE.txt`) out of the box in `runner\virage\` (source builds can unpack `virage-v<version>-headless-win-x64.zip` there, and users can overwrite `runner\virage\` anytime VIrage ships a newer release). Launch via **Benchmark (VIrage)** in `GameSetup.exe`, **`launch.exe --benchmark`** (quick `city_60s`), **`launch.exe --benchmark-reference`** (`virage-reference`), or the in-game **`F9`** menu.
+Benchmarking is **Powered by [VIrage](https://github.com/VIrage-bench/VIrage)** (`GPL-3.0-or-later`). Official MERLIN releases bundle the unmodified VIrage headless package (`v1.0.1+`, including `LICENSE`, `THIRD_PARTY_LICENSES.txt`, and `SOURCE.txt`) out of the box in `runner\virage\` (source builds can unpack `virage-v<version>-headless-win-x64.zip` there, and users can overwrite `runner\virage\` anytime VIrage ships a newer release). Launch via **Benchmark (VIrage)** in `GameSetup.exe`, **`launch.exe --benchmark`** (quick `city_60s`), **`launch.exe --benchmark-reference`** (`virage-reference`), or the in-game **`F9`** menu. Benchmark runs automatically enable the full `F8` performance HUD, VIrage's post-run verified `run_01_snap_*.png` snapshots (`VIRAGE_SNAPSHOTS=1`), and zero-stutter full-resolution interval screenshots every 10 seconds in `runner\benchmarks\<UTC>\screenshots\`.
 
 `merlin.exe` also exposes the standardized benchmark harness contract directly:
 - **Isolated mods:** `MERLIN_MODS_DIR=<dir>` loads `.dll`/`.asi` exclusively from `<dir>` (user mods are skipped).
@@ -125,6 +125,7 @@ Benchmarking is **Powered by [VIrage](https://github.com/VIrage-bench/VIrage)** 
 | **`F8`** | Cycle translucent obsidian-glass **Performance HUD** (`Full` → `Mini` → `Off`) |
 | **`F9`** | Run menu (HUD placement, marker, queue/ACE/fence controls, Restart & VIrage Benchmark) |
 | **`F10`** | 2-tab **Settings** menu (`Picture` with live HUD Position & Opacity, `Controls` with live rebinding) |
+| **`F12`** | Save 1-click full-resolution lossless PNG screenshot (includes active `F8` HUD) to `runner\screenshots\` |
 | **`F6`** | Capture / release 1:1 mouse camera (`[` / `]` adjust sensitivity) |
 | **`F7`** | Toggle first-person view |
 

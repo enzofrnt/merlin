@@ -644,6 +644,7 @@ pub fn wait_for_previous() {
 fn end() {
     // Release any stiff DualSense triggers and stop pad rumble before terminating.
     super::gameinput::shutdown();
+    merlin_gpu::screenshots::flush();
     // Compiled host pipelines kept for the next run.
     merlin_gpu::pipeline::save_pipeline_cache();
     super::dstorage::shutdown();

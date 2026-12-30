@@ -16234,6 +16234,7 @@ impl Host {
             } else {
                 None
             };
+            let screenshot = crate::screenshots::record_if_wanted(&self.device, list, &back, &mut state, frame);
             #[cfg(feature = "diagnostics")]
             let probe = if slot.is_some() { None } else { crate::capture::probe(&self.device, list, texture) };
             // Diagnostics: rows for the pass recorder's flash detector.
@@ -16262,6 +16263,9 @@ impl Host {
             if let Some(panel) = overlay {
                 // Until the list that copies from it has run.
                 retire(panel);
+            }
+            if let Some(shot) = screenshot {
+                retire(shot);
             }
             if let Some((buffer, footprint)) = capture {
                 crate::capture::save_read_back(frame, &buffer, &footprint);

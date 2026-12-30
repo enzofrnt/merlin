@@ -30,17 +30,18 @@ const LABEL_AT: u16 = 2;
 const VALUE_AT: u16 = 30;
 const WHEN_AT: u16 = 52;
 
-const ITEM_COUNT: usize = 10;
+const ITEM_COUNT: usize = 11;
 const ROW_HUD_MODE: usize = 0;
 const ROW_HUD_CORNER: usize = 1;
 const ROW_MARKER: usize = 2;
-const ROW_PROFILE: usize = 3;
-const ROW_QUEUE: usize = 4;
-const ROW_ACE: usize = 5;
-const ROW_FENCE_WAIT: usize = 6;
-const ROW_GPU_DEBUG: usize = 7;
-const ROW_RESTART: usize = 8;
-const ROW_BENCHMARK: usize = 9;
+const ROW_SCREENSHOT: usize = 3;
+const ROW_PROFILE: usize = 4;
+const ROW_QUEUE: usize = 5;
+const ROW_ACE: usize = 6;
+const ROW_FENCE_WAIT: usize = 7;
+const ROW_GPU_DEBUG: usize = 8;
+const ROW_RESTART: usize = 9;
+const ROW_BENCHMARK: usize = 10;
 
 const HUD_CORNERS: &[(&str, &str)] = &[
     ("top-left", "top-left"),
@@ -480,6 +481,12 @@ fn render(m: &RunMenu) -> Panel {
     };
     let corner_name = HUD_CORNERS[current_corner_idx()].1;
     let next_mark = run_info::current_marker_count() + 1;
+    let shots_saved = merlin_gpu::screenshots::saved_count();
+    let shot_val = if shots_saved > 0 {
+        format!("Saved #{shots_saved}  [Enter]")
+    } else {
+        "[Enter]".to_owned()
+    };
     let restart_label = match run_info::id() {
         Some(id) => format!("Restart as Run #{}", id + 1),
         None => "Restart Game".to_owned(),
@@ -510,6 +517,13 @@ fn render(m: &RunMenu) -> Panel {
             m.cursor == ROW_MARKER,
             "Drop Log Marker",
             format!("Mark #{next_mark}  [Enter]"),
+            "now",
+            Tone::Now,
+        ),
+        item_row(
+            m.cursor == ROW_SCREENSHOT,
+            "Screenshot (F12)",
+            shot_val,
             "now",
             Tone::Now,
         ),
@@ -571,7 +585,7 @@ fn render(m: &RunMenu) -> Panel {
                 Some(note) => vec![span(LABEL_AT, note.as_str(), Tone::Fixed)],
                 None => vec![span(
                     LABEL_AT,
-                    "Up/Dn Move  Lt/Rt Edit  Enter Act  F8 HUD  F9/Esc Close",
+                    "Up/Dn Move  Lt/Rt Edit  Enter Act  F8 HUD  F12 Shot",
                     Tone::Dim,
                 )],
             },
@@ -631,6 +645,13 @@ fn handle_action(m: &mut RunMenu, act: u32, now: Instant) -> bool {
         ROW_MARKER => {
             if act & (CONFIRM | RIGHT) != 0 {
                 drop_marker(m);
+            }
+        }
+        ROW_SCREENSHOT => {
+            if act & (CONFIRM | RIGHT) != 0 {
+                close_with_swallow(m, now);
+                merlin_gpu::screenshots::request_after(2);
+                return false;
             }
         }
         ROW_PROFILE => {

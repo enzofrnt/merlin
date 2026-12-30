@@ -1330,6 +1330,7 @@ impl Presenting {
         let post_compute_pics = self.pictures_in_compute.take();
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
+        let mut screenshot = None;
         let ran = self.run(host, Some(STAMP_SHOW), |list| {
             if let Some(pics) = &post_compute_pics {
                 // SAFETY: ordered behind `compute_fence` above on `queues::GRAPHICS`.
@@ -1370,12 +1371,24 @@ impl Presenting {
                     to(&mut state, D3D12_RESOURCE_STATE_COPY_DEST);
                     panel = crate::overlay::record(host, list, &back, format, size[0], size[1]);
                 }
+                if matches!(shown, Shown::Kept) {
+                    screenshot = crate::screenshots::record_if_wanted(
+                        &host.device,
+                        list,
+                        &back,
+                        &mut state,
+                        crate::queue::presented(),
+                    );
+                }
                 to(&mut state, D3D12_RESOURCE_STATE_PRESENT);
             }
         });
         if let Some(panel) = panel {
             // Until that list has run (or at once, if it did not).
             self.retire(Box::new(panel));
+        }
+        if let Some(shot) = screenshot {
+            self.retire(Box::new(shot));
         }
         if ran && amd_ui {
             crate::fsrfg::set_interface(proxy_ui);

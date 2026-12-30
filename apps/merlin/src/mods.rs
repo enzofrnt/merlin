@@ -38,6 +38,7 @@ static TITLE_MAPPED_HOOKS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 unsafe extern "C" fn virage_pre_exit(exit_code: u32, _ctx: *mut c_void) {
     tracing::info!(exit_code, "mod pre-exit callback: flushing caches, pad, and stdio");
     merlin_hle::modules::gameinput::shutdown();
+    merlin_hle::screenshots::flush();
     merlin_hle::gpu_pipeline::save_pipeline_cache();
     merlin_hle::modules::dstorage::shutdown();
     let _ = std::io::stdout().flush();

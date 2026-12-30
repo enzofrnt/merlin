@@ -441,6 +441,10 @@ fn apply_options_env(
     if opt(opts, "byte_views", "default") == "off" {
         cmd.env("MERLIN_BYTE_VIEWS", "0");
     }
+    let shot_iv = opt(opts, "screenshot_interval", "default");
+    if !matches!(shot_iv, "default" | "off" | "0" | "none" | "") {
+        cmd.env("MERLIN_SCREENSHOT_INTERVAL_S", shot_iv);
+    }
 }
 
 fn run_virage_benchmark(
@@ -497,8 +501,10 @@ fn run_virage_benchmark(
     let iso_mods = run_dir.join("mods");
     let series_dir = run_dir.join("series");
     let metrics_dir = series_dir.join("metrics");
+    let shots_dir = run_dir.join("screenshots");
     fs::create_dir_all(&iso_mods).map_err(|e| format!("Failed to create {}: {e}", iso_mods.display()))?;
     fs::create_dir_all(&metrics_dir).map_err(|e| format!("Failed to create {}: {e}", metrics_dir.display()))?;
+    fs::create_dir_all(&shots_dir).map_err(|e| format!("Failed to create {}: {e}", shots_dir.display()))?;
 
     // Isolated mod directory: VIrage ASI/DLL + INI + routes + tracks only.
     let dll_leaf = dll_src.file_name().unwrap_or_else(|| std::ffi::OsStr::new("VIrage.asi"));
@@ -561,14 +567,25 @@ fn run_virage_benchmark(
         profile,
     );
     cmd.env("MERLIN_MODS_DIR", &iso_mods);
-    // VIrage v1.0.1 launcher contract env vars.
+    // VIrage v1.0.1 launcher contract env vars (+ post-run verified snapshots & MERLIN full-HUD interval shots).
     cmd.env("VIRAGE_AUTO", "1");
     cmd.env("VIRAGE_EXIT", "1");
+    cmd.env("VIRAGE_SNAPSHOTS", "1");
     cmd.env("VIRAGE_ROUTE", track_rel);
     cmd.env("VIRAGE_SERIES_DIR", &series_dir);
     cmd.env("BENCHMARK_RUN_DIR", &run_dir);
     cmd.env("BENCHMARK_METRICS_DIR", &metrics_dir);
     cmd.env("BENCHMARK_PORT_MANIFEST", series_dir.join("port.json"));
+    cmd.env("MERLIN_PERF_OVERLAY", "full");
+    cmd.env("MERLIN_SCREENSHOT_DIR", &shots_dir);
+    let bench_shot_iv = match opt(&opts, "screenshot_interval", "default") {
+        "off" | "0" | "none" => "off",
+        "default" | "" => "10",
+        custom => custom,
+    };
+    if bench_shot_iv != "off" {
+        cmd.env("MERLIN_SCREENSHOT_INTERVAL_S", bench_shot_iv);
+    }
 
     let log_path = run_dir.join("merlin.log");
     let err_path = run_dir.join("merlin.err");

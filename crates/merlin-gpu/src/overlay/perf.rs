@@ -93,8 +93,11 @@ fn poll_key() {
         !window.is_invalid() && GetWindowThreadProcessId(window, Some(&mut pid)) != 0 && pid == std::process::id()
     };
     if ours {
-        // SAFETY: as above. (VK_F8 = 0x77; F9 is the interactive Run Menu.)
+        // SAFETY: as above. (VK_F8 = 0x77; F9 is the interactive Run Menu; VK_F12 = 0x7B is 1-click screenshot.)
         key(unsafe { GetAsyncKeyState(0x77) } as u16 & 0x8000 != 0);
+        crate::screenshots::key(unsafe { GetAsyncKeyState(0x7B) } as u16 & 0x8000 != 0);
+    } else {
+        crate::screenshots::key(false);
     }
 }
 

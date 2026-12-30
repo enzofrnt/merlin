@@ -369,6 +369,7 @@ pub fn run(
     impl Drop for PadReleaseGuard {
         fn drop(&mut self) {
             merlin_hle::modules::gameinput::shutdown();
+            merlin_hle::screenshots::flush();
         }
     }
     let _pad_release = PadReleaseGuard;
