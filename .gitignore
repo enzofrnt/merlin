@@ -20,9 +20,20 @@ cache/
 data/
 logs/
 saves/
+presets/golden/
 *.log
 *.log.err
 *.dmp
+
+# External VIrage benchmark bundle & track assets (stage at packaging time ONLY — NEVER commit to Git)
+virage/
+**/virage/
+VIrage.asi
+VIrage.dll
+VIrage-App.exe
+VIrage.ini
+virage-*.zip
+*.flight
 
 # Local secrets & editor metadata
 .env

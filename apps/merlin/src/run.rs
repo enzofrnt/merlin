@@ -50,15 +50,6 @@ fn apply_runtime_safeguards(
             .and_then(|p| read_ini_key(p, "safeguards"))
             .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "on" | "true" | "enabled")),
     };
-    let four_k_test = std::env::var("MERLIN_4K_OUTPUT_TEST").ok().is_some_and(|v| v.trim() == "1")
-        || options_ini
-            .as_deref()
-            .and_then(|p| read_ini_key(p, "four_k_output_test"))
-            .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "on" | "true"));
-    if four_k_test {
-        // SAFETY: startup before worker threads read the environment.
-        unsafe { std::env::set_var("MERLIN_4K_OUTPUT_TEST", "1") };
-    }
     if !safeguards_on {
         // SAFETY: startup before worker threads read the environment.
         unsafe { std::env::set_var("MERLIN_SAFEGUARDS", "off") };
@@ -100,7 +91,6 @@ fn apply_runtime_safeguards(
     let outcome = safeguards::clamp_runtime_request(
         &caps,
         true,
-        four_k_test,
         safeguards::RuntimeRequest {
             console_series_s: matches!(console, Console::SeriesS),
             resolution: requested_res,

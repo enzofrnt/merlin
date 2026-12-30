@@ -350,7 +350,6 @@ fn choice_blocked_by_safeguards(key: &str, choice_label: &str) -> bool {
     }
     if key == "resolution"
         && merlin_gpu::run_info::safeguards_enabled()
-        && !merlin_gpu::run_info::is_4k_output_test()
     {
         if let Some(res) = merlin_gpu::safeguards::ResolutionTier::parse_resolution(choice_label) {
             if let Ok(raw) = std::env::var("MERLIN_SAFEGUARD_MAX_RES")

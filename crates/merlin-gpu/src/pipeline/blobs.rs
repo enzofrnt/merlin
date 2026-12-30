@@ -771,10 +771,10 @@ impl PrepSummary {
     /// Computes the standardized preparation state string.
     pub fn state(&self) -> &'static str {
         if self.has_recorded_psos
+            && self.pipelines_total > 0
             && self.pipelines_failed == 0
             && self.pipelines_ready >= self.pipelines_total
             && self.shaders_ready >= self.shaders_total
-            && (self.shaders_total > 0 || self.pipelines_total > 0)
         {
             "ready"
         } else if self.shaders_ready == 0 && self.pipelines_ready == 0 && self.pipelines_failed == 0 {

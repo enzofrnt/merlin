@@ -59,12 +59,11 @@ fn ensure_first_run_configured(runner_dir: &Path, data_dir: &Path, hw: &hw_detec
     let vram = safeguards::VramTier::detect(caps.is_uma, caps.dedicated_mb, caps.total_uma_mb);
     let total_uma = if caps.total_uma_mb > 0 { caps.total_uma_mb } else { caps.os_ram_mb };
     let res = safeguards::max_resolution_for(vram, total_uma);
-    let plan = safeguards::derive_plan(&caps, ram, vram, res, false);
+    let plan = safeguards::derive_plan(&caps, ram, vram, res);
     let (vendor_opts, vendor_settings) = hw_detect::vendor_and_cpu_overrides(&hw.gpu, hw.cpu_tuning);
 
     upsert_ini_key(&opts_path, "configured", "1");
     upsert_ini_key(&opts_path, "safeguards", "off");
-    upsert_ini_key(&opts_path, "four_k_output_test", "off");
     upsert_ini_key(&opts_path, "ram_tier", ram.key());
     upsert_ini_key(&opts_path, "vram_tier", vram.key());
     upsert_ini_key(&opts_path, "console", plan.console);
@@ -242,13 +241,9 @@ fn apply_options_env(
     runner_dir: &Path,
     bin_dir: &Path,
     safeguards_on: bool,
-    four_k_test: bool,
     profile: bool,
 ) {
     cmd.env("MERLIN_SAFEGUARDS", if safeguards_on { "on" } else { "off" });
-    if four_k_test {
-        cmd.env("MERLIN_4K_OUTPUT_TEST", "1");
-    }
     cmd.env("MERLIN_CACHE_DIR", runner_dir.join("cache"));
     cmd.env("MERLIN_DATA_DIR", runner_dir.join("data"));
     cmd.env("MERLIN_CONTROLS_INI", runner_dir.join("controls.ini"));
@@ -513,7 +508,6 @@ fn run_virage_benchmark(
     let caps = caps_from_hw(&hw);
     let opts = parse_options(&runner_dir.join("options.ini"));
     let safeguards_on = matches!(opt(&opts, "safeguards", "off"), "1" | "on" | "true" | "enabled");
-    let four_k_test = matches!(opt(&opts, "four_k_output_test", "off"), "1" | "on" | "true");
     let profile = matches!(opt(&opts, "profile", "off"), "on" | "1" | "true");
     let card_budget_mb = opt(&opts, "card_budget", "default")
         .parse::<u64>()
@@ -534,7 +528,6 @@ fn run_virage_benchmark(
     let clamp = safeguards::clamp_runtime_request(
         &caps,
         safeguards_on,
-        four_k_test,
         safeguards::RuntimeRequest {
             console_series_s: series_s,
             resolution: None,
@@ -552,7 +545,6 @@ fn run_virage_benchmark(
         runner_dir,
         &bin_dir,
         safeguards_on,
-        four_k_test,
         profile,
     );
     cmd.env("MERLIN_MODS_DIR", &iso_mods);
@@ -892,7 +884,6 @@ fn run() -> Result<(i32, String), String> {
     loop {
         let opts = parse_options(&options_path);
         let safeguards_on = matches!(opt(&opts, "safeguards", "off"), "1" | "on" | "true" | "enabled");
-        let four_k_test = matches!(opt(&opts, "four_k_output_test", "off"), "1" | "on" | "true");
         let caps = caps_from_hw(&hw);
         let card_budget_mb = opt(&opts, "card_budget", "default")
             .parse::<u64>()
@@ -913,7 +904,6 @@ fn run() -> Result<(i32, String), String> {
         let clamp = safeguards::clamp_runtime_request(
             &caps,
             safeguards_on,
-            four_k_test,
             safeguards::RuntimeRequest {
                 console_series_s: series_s,
                 resolution: None,
@@ -972,7 +962,6 @@ fn run() -> Result<(i32, String), String> {
             &runner_dir,
             &bin_dir,
             safeguards_on,
-            four_k_test,
             profile,
         );
 

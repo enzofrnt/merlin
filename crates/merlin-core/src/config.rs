@@ -22,11 +22,28 @@ pub struct Config {
 }
 
 impl Config {
-    /// Loads configuration from the environment.
+    /// Loads configuration from the environment, falling back to a sibling
+    /// portable `runner\` layout (`<runner>\bin\merlin.exe`) when present
+    /// outside the repository, and otherwise `%LOCALAPPDATA%\xbox\`.
     pub fn load() -> Result<Self> {
-        let cache_dir = env_path("MERLIN_CACHE_DIR").map_or_else(|| default_dir("cache"), Ok)?;
-        let data_dir = env_path("MERLIN_DATA_DIR").map_or_else(|| default_dir("data"), Ok)?;
-        Ok(Config { game_dir: env_path("MERLIN_GAME_DIR"), cache_dir, data_dir })
+        let runner = portable_runner_dir();
+        let cache_dir = match env_path("MERLIN_CACHE_DIR") {
+            Some(p) => p,
+            None => match runner.as_ref() {
+                Some(r) => r.join("cache"),
+                None => default_dir("cache")?,
+            },
+        };
+        let data_dir = match env_path("MERLIN_DATA_DIR") {
+            Some(p) => p,
+            None => match runner.as_ref() {
+                Some(r) => r.join("data"),
+                None => default_dir("data")?,
+            },
+        };
+        let game_dir = env_path("MERLIN_GAME_DIR")
+            .or_else(|| runner.as_deref().and_then(portable_game_dir));
+        Ok(Config { game_dir, cache_dir, data_dir })
     }
 
     /// Returns `<cache>/<sub>`, creating it, after checking that it is outside the source tree.
@@ -99,6 +116,44 @@ pub fn cache_dir_at(dir: &Path) -> Result<PathBuf> {
     ensure_outside_repo(&dir)?;
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     Ok(dir)
+}
+
+/// Detects a portable/installed `<InstallDir>\runner\` folder when the running
+/// binary sits at `<InstallDir>\runner\bin\<exe>` outside the Git repository.
+fn portable_runner_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    portable_runner_dir_for(&exe)
+}
+
+fn portable_runner_dir_for(exe: &Path) -> Option<PathBuf> {
+    let bin_dir = exe.parent()?;
+    if !bin_dir
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("bin"))
+    {
+        return None;
+    }
+    let runner_dir = bin_dir.parent()?;
+    if !runner_dir.is_absolute() || ensure_outside_repo(runner_dir).is_err() {
+        return None;
+    }
+    let has_marker = runner_dir.join("options.ini").is_file()
+        || runner_dir.join("BUILD.txt").is_file();
+    has_marker.then(|| runner_dir.to_path_buf())
+}
+
+fn portable_game_dir(runner_dir: &Path) -> Option<PathBuf> {
+    if let Some(root) = runner_dir.parent() {
+        let local_game = root.join("game");
+        if local_game.join("MicrosoftGame.Config").is_file()
+            || local_game.join("MicrosoftGame.config").is_file()
+        {
+            return Some(local_game);
+        }
+    }
+    let txt = std::fs::read_to_string(runner_dir.join("game_dir.txt")).ok()?;
+    let p = env_path_value(OsStr::new(txt.trim()))?;
+    p.is_dir().then_some(p)
 }
 
 /// `%LOCALAPPDATA%/xbox/<name>` (elsewhere the XDG or home cache).
@@ -302,5 +357,30 @@ mod tests {
         let inside = Path::new(env!("CARGO_MANIFEST_DIR")).join("pipelines-never-made");
         assert!(cache_dir_at(&inside).is_err());
         assert!(!inside.exists());
+    }
+
+    #[test]
+    fn portable_runner_discovery_resolves_runner_and_game_dir() {
+        let root = scratch("portable");
+        let runner = root.join("runner");
+        let bin = runner.join("bin");
+        let game = root.join("ext-game");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&game).unwrap();
+        let fake_exe = bin.join("merlin.exe");
+
+        // Without options.ini / BUILD.txt marker, not treated as portable runner.
+        assert_eq!(portable_runner_dir_for(&fake_exe), None);
+
+        std::fs::write(runner.join("options.ini"), b"safeguards = off\n").unwrap();
+        std::fs::write(
+            runner.join("game_dir.txt"),
+            format!("\"{}\"\r\n", game.display()),
+        )
+        .unwrap();
+
+        assert_eq!(portable_runner_dir_for(&fake_exe), Some(runner.clone()));
+        assert_eq!(portable_game_dir(&runner), Some(game));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

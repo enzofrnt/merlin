@@ -58,18 +58,6 @@ pub fn launcher_managed() -> bool {
     *MANAGED.get_or_init(|| env_trimmed("MERLIN_LAUNCHER_MANAGED") == "1")
 }
 
-/// Whether this launch is an automated fresh-game benchmark (`MERLIN_BENCH_MODE=1`).
-pub fn is_benchmark() -> bool {
-    static BENCH: OnceLock<bool> = OnceLock::new();
-    *BENCH.get_or_init(|| env_trimmed("MERLIN_BENCH_MODE") == "1")
-}
-
-/// Whether this launch uses the fixed `4K Output Test` profile (`MERLIN_4K_OUTPUT_TEST=1`).
-pub fn is_4k_output_test() -> bool {
-    static TEST4K: OnceLock<bool> = OnceLock::new();
-    *TEST4K.get_or_init(|| env_trimmed("MERLIN_4K_OUTPUT_TEST") == "1")
-}
-
 /// Whether automatic VRAM/RAM safeguards are enabled (`MERLIN_SAFEGUARDS`, default OFF — opt-in).
 pub fn safeguards_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -86,7 +74,7 @@ fn flag_on(val: &str) -> bool {
     v != "0" && !v.eq_ignore_ascii_case("off")
 }
 
-fn format_summary(workers: &str, ace: &str, fw: &str, prof: &str, dred: &str, bench: bool) -> String {
+fn format_summary(workers: &str, ace: &str, fw: &str, prof: &str, dred: &str) -> String {
     let ace_on = flag_on(ace);
     let fw_on = flag_on(fw);
     let prof_trimmed = prof.trim();
@@ -110,16 +98,10 @@ fn format_summary(workers: &str, ace: &str, fw: &str, prof: &str, dred: &str, be
     if dred_on {
         parts.push("DRED:on".to_owned());
     }
-    if bench {
-        parts.push("BENCH".to_owned());
-    }
-    if is_4k_output_test() {
-        parts.push("4K OUTPUT TEST".to_owned());
-    }
     parts.join(" | ")
 }
 
-/// Concise summary of the active runtime/benchmark flags for logs and menus.
+/// Concise summary of the active runtime flags for logs and menus.
 pub fn active_summary() -> String {
     format_summary(
         &env_trimmed("MERLIN_SUBRENDER_WORKERS"),
@@ -127,7 +109,6 @@ pub fn active_summary() -> String {
         &env_trimmed("MERLIN_OPT_FENCE_WAIT"),
         &env_trimmed("MERLIN_CARD_TIMES"),
         &env_trimmed("MERLIN_D3D12_DRED"),
-        is_benchmark(),
     )
 }
 
@@ -148,31 +129,31 @@ mod tests {
     #[test]
     fn summary_formats_default_single_queue_and_flags() {
         assert_eq!(
-            format_summary("", "", "", "", "", false),
+            format_summary("", "", "", "", ""),
             "8T-SQ | ACE:on | FW:on | PROF:off"
         );
         assert_eq!(
-            format_summary("8", "1", "1", "1", "0", true),
-            "8T-SQ | ACE:on | FW:on | PROF:on | BENCH"
+            format_summary("8", "1", "1", "1", "0"),
+            "8T-SQ | ACE:on | FW:on | PROF:on"
         );
     }
 
     #[test]
     fn summary_formats_five_thread_ace_and_dir2_modes() {
         assert_eq!(
-            format_summary("5", "", "", "1", "1", false),
+            format_summary("5", "", "", "1", "1"),
             "5T-ACE | ACE:on | FW:on | PROF:on | DRED:on"
         );
         assert_eq!(
-            format_summary("5", "off", "0", "0", "", true),
-            "5T-DIR2 | ACE:off | FW:off | PROF:off | BENCH"
+            format_summary("5", "off", "0", "0", ""),
+            "5T-DIR2 | ACE:off | FW:off | PROF:off"
         );
         assert_eq!(
-            format_summary("6", "1", "1", "", "", false),
+            format_summary("6", "1", "1", "", ""),
             "6T | ACE:on | FW:on | PROF:off"
         );
         assert_eq!(
-            format_summary("7", "0", "off", "1", "", false),
+            format_summary("7", "0", "off", "1", ""),
             "7T | ACE:off | FW:off | PROF:on"
         );
     }

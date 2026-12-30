@@ -20,16 +20,10 @@ pub(super) fn scale(height: u32) -> f32 {
 pub(super) fn paint(s: &Snapshot, height: u32) -> Canvas {
     let k = scale(height) * panels::scale();
     let version = option_env!("MERLIN_VERSION").unwrap_or("dev");
-    let mut badge = match s.run_id {
+    let badge = match s.run_id {
         Some(id) => format!("MERLIN {version} #{id}"),
         None => format!("MERLIN {version}"),
     };
-    if crate::run_info::is_benchmark() {
-        badge.push_str(" BENCH");
-    }
-    if crate::run_info::is_4k_output_test() {
-        badge.push_str(" 4K OUTPUT TEST");
-    }
     let mut parts: Vec<(String, i32, [u8; 3])> = vec![
         (badge, 600, O_AMBER),
         (format!("{:.0}", s.fps), 600, O_WHITE),

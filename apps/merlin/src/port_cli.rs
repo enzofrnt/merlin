@@ -340,22 +340,46 @@ pub fn run_port_info(
     0
 }
 
-fn scan_game_shaders(game_dir: &Path) -> Vec<DiscoveredShader> {
+fn scan_game_shaders(game_dir: &Path, stop: &AtomicBool) -> Vec<DiscoveredShader> {
+    use std::collections::HashSet;
+    use std::time::{Duration, Instant};
+
     let mut out = Vec::new();
+    let mut seen: HashSet<[u8; 32]> = HashSet::new();
+    let mut last_heartbeat = Instant::now();
+
     for entry in walkdir::WalkDir::new(game_dir)
         .into_iter()
         .filter_map(Result::ok)
     {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
         if !entry.file_type().is_file() || entry.metadata().map_or(0, |m| m.len()) > MAX_FILE {
             continue;
+        }
+        if last_heartbeat.elapsed() >= Duration::from_secs(5) {
+            last_heartbeat = Instant::now();
+            emit_stdout_line(&prep_progress_line(&PrepPayload {
+                state: "partial",
+                shaders_total: (!out.is_empty()).then_some(out.len() as u64),
+                ..PrepPayload::default()
+            }));
         }
         let Ok(data) = std::fs::read(entry.path()) else {
             continue;
         };
-        for job in sources(&data) {
+        for (idx, job) in sources(&data).into_iter().enumerate() {
+            if idx % 256 == 0 && stop.load(Ordering::Relaxed) {
+                return out;
+            }
             let Some(bytes) = job.bytes() else {
                 continue;
             };
+            let h = blake3::hash(&bytes);
+            if !seen.insert(*h.as_bytes()) {
+                continue;
+            }
             let Ok(container) = Container::parse(&bytes) else {
                 continue;
             };
@@ -377,6 +401,14 @@ fn scan_game_shaders(game_dir: &Path) -> Vec<DiscoveredShader> {
                     stage,
                     bytes: bytes.into_owned(),
                 });
+            }
+            if last_heartbeat.elapsed() >= Duration::from_secs(5) {
+                last_heartbeat = Instant::now();
+                emit_stdout_line(&prep_progress_line(&PrepPayload {
+                    state: "partial",
+                    shaders_total: (!out.is_empty()).then_some(out.len() as u64),
+                    ..PrepPayload::default()
+                }));
             }
         }
     }
@@ -406,12 +438,25 @@ pub fn run_port_prepare(exe_arg: Option<&Path>) -> i32 {
     install_ctrl_handler();
     PREPARE_STOP.store(false, Ordering::Relaxed);
 
+    // Emit an immediate startup progress line so harnesses never wait > 5 s during archive scanning.
+    emit_stdout_line(&prep_progress_line(&PrepPayload {
+        state: "partial",
+        ..PrepPayload::default()
+    }));
+
     let threads = std::env::var("MERLIN_PRELOAD_THREADS")
         .ok()
         .and_then(|v| v.trim().parse::<usize>().ok())
         .filter(|&n| n > 0)
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
-    let containers = scan_game_shaders(&game_dir);
+    let containers = scan_game_shaders(&game_dir, &PREPARE_STOP);
+    if PREPARE_STOP.load(Ordering::Relaxed) {
+        emit_stdout_line(&prep_progress_line(&PrepPayload {
+            state: "partial",
+            ..PrepPayload::default()
+        }));
+        return 1;
+    }
     let version = port_version();
 
     match gpu_pipeline::prepare_offline(&version, containers, threads, &PREPARE_STOP, |summary| {

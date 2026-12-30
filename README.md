@@ -50,7 +50,7 @@
 
 Valid `--preset` values: `auto`, `uma-auto`, `6gb`, `8gb`, `8gb-quality`, `12gb`, `16gb`, `4k`, `keep`.
 
-*Upgrading a portable install: overwrite `launch.exe`, `GameSetup.exe`, `uninstall.exe`, `presets\`, and `runner\bin\`; keep `runner\cache\`, `runner\data\`, `runner\virage\`, and `runner\options.ini`.*
+*Upgrading a portable install: overwrite `launch.exe`, `GameSetup.exe`, `uninstall.exe`, `presets\`, `runner\bin\`, and `runner\virage\`; keep `runner\cache\`, `runner\data\`, and `runner\options.ini`.*
 
 ```text
 <InstallDir>\
@@ -63,7 +63,7 @@ Valid `--preset` values: `auto`, `uma-auto`, `6gb`, `8gb`, `8gb-quality`, `12gb`
     ├── cache\            # Shader cache, pipeline blobs, dstorage, images, and ngx\ (DLSS data)
     ├── data\             # Saves & in-game settings.ini
     ├── logs\             # Per-run logs, latest play.log, runs.tsv
-    ├── virage\           # Optional unpacked VIrage headless bundle (v1.0.1+)
+    ├── virage\           # Bundled VIrage headless package (v1.0.1+, GPL-3.0-or-later)
     ├── benchmarks\       # Isolated VIrage benchmark runs, series & report.html
     ├── options.ini       # Runtime & overlay configuration
     ├── controls.ini      # Mouse, keyboard & right-stick bindings
@@ -105,7 +105,7 @@ All **`>= 8 GB` discrete** and **`>= 24 GB` UMA** presets use **lossless Xbox Se
 
 ## Automated benchmarking (Powered by VIrage)
 
-Benchmarking is **Powered by [VIrage](https://github.com/VIrage-bench/VIrage)** (`GPL-3.0-or-later`). MERLIN ships zero built-in benchmark route scripts; unpack a VIrage headless release (`virage-v<version>-headless-win-x64.zip`, `v1.0.1+`) into `runner\virage\`, then launch via **Benchmark (VIrage)** in `GameSetup.exe`, **`launch.exe --benchmark`** (quick `city_60s`), **`launch.exe --benchmark-reference`** (`virage-reference`), or the in-game **`F9`** menu.
+Benchmarking is **Powered by [VIrage](https://github.com/VIrage-bench/VIrage)** (`GPL-3.0-or-later`). Official MERLIN releases bundle the unmodified VIrage headless package (`v1.0.1+`, including `LICENSE`, `THIRD_PARTY_LICENSES.txt`, and `SOURCE.txt`) out of the box in `runner\virage\` (source builds can unpack `virage-v<version>-headless-win-x64.zip` there, and users can overwrite `runner\virage\` anytime VIrage ships a newer release). Launch via **Benchmark (VIrage)** in `GameSetup.exe`, **`launch.exe --benchmark`** (quick `city_60s`), **`launch.exe --benchmark-reference`** (`virage-reference`), or the in-game **`F9`** menu.
 
 `merlin.exe` also exposes the standardized benchmark harness contract directly:
 - **Isolated mods:** `MERLIN_MODS_DIR=<dir>` loads `.dll`/`.asi` exclusively from `<dir>` (user mods are skipped).

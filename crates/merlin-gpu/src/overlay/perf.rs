@@ -864,9 +864,6 @@ mod sampler {
                 };
                 rows.push(line("run", run_val, Tone::Fixed));
             }
-            if crate::run_info::is_4k_output_test() {
-                rows.push(line("mode", "4K OUTPUT TEST".to_owned(), Tone::Fixed));
-            }
             if let Some(session) = session_elapsed() {
                 rows.push(line(merlin_core::i18n::text("perf.session"), session, Tone::Value));
             }

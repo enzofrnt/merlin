@@ -1007,7 +1007,6 @@ struct FormValues {
     cpu_cores: String,
     rec_threads: String,
     game_dir: String,
-    benchmark_mode: bool,
     safeguards_on: bool,
 }
 
@@ -1092,17 +1091,13 @@ fn allowed_res_items(
     caps: &safeguards::HardwareCaps,
     vram: safeguards::VramTier,
     safeguards_on: bool,
-    benchmark_mode: bool,
 ) -> Vec<(String, String)> {
-    if benchmark_mode {
-        return vec![("3840x2160".to_owned(), "3840x2160 (4K — Benchmark Mode)".to_owned())];
-    }
     CHOICES_RESOLUTION
         .iter()
         .filter(|c| {
             let tier = safeguards::ResolutionTier::parse_resolution(c.value)
                 .unwrap_or(safeguards::ResolutionTier::P1080);
-            safeguards::is_resolution_allowed(caps, vram, tier, safeguards_on, false)
+            safeguards::is_resolution_allowed(caps, vram, tier, safeguards_on)
         })
         .map(|c| (c.value.to_owned(), c.label.to_owned()))
         .collect()
@@ -1189,7 +1184,7 @@ fn clamp_resolution_for_vram(
     requested: &str,
     safeguards_on: bool,
 ) -> String {
-    let items = allowed_res_items(caps, vram, safeguards_on, false);
+    let items = allowed_res_items(caps, vram, safeguards_on);
     if let Some((v, _)) = items.iter().find(|(v, _)| v.eq_ignore_ascii_case(requested)) {
         return v.clone();
     }
@@ -1253,17 +1248,12 @@ fn preset_defaults_for(
     vram: safeguards::VramTier,
     requested_res: &str,
     safeguards_on: bool,
-    benchmark_mode: bool,
     game_dir: String,
 ) -> FormValues {
-    let resolution = if benchmark_mode {
-        "3840x2160".to_owned()
-    } else {
-        clamp_resolution_for_vram(caps, vram, requested_res, safeguards_on)
-    };
+    let resolution = clamp_resolution_for_vram(caps, vram, requested_res, safeguards_on);
     let res_tier = safeguards::ResolutionTier::parse_resolution(&resolution)
         .unwrap_or(safeguards::ResolutionTier::P1080);
-    let plan = safeguards::derive_plan(caps, ram, vram, res_tier, benchmark_mode);
+    let plan = safeguards::derive_plan(caps, ram, vram, res_tier);
     let (vendor_opts, _) = hw_detect::vendor_and_cpu_overrides(&hw.gpu, hw.cpu_tuning);
 
     let upscaler = if caps.is_nvidia_rtx {
@@ -1282,16 +1272,12 @@ fn preset_defaults_for(
         .map_or("fast", |(_, v)| *v)
         .to_owned();
     let total_uma = if caps.total_uma_mb > 0 { caps.total_uma_mb } else { caps.os_ram_mb };
-    let shadows = if benchmark_mode {
-        "default"
-    } else {
-        match vram {
-            safeguards::VramTier::Gb6 => "low",
-            safeguards::VramTier::Gb8 | safeguards::VramTier::Gb12 => "medium",
-            safeguards::VramTier::Gb16Plus => "default",
-            safeguards::VramTier::UmaAuto if total_uma < 28_000 => "medium",
-            safeguards::VramTier::UmaAuto => "default",
-        }
+    let shadows = match vram {
+        safeguards::VramTier::Gb6 => "low",
+        safeguards::VramTier::Gb8 | safeguards::VramTier::Gb12 => "medium",
+        safeguards::VramTier::Gb16Plus => "default",
+        safeguards::VramTier::UmaAuto if total_uma < 28_000 => "medium",
+        safeguards::VramTier::UmaAuto => "default",
     }
     .to_owned();
 
@@ -1322,7 +1308,6 @@ fn preset_defaults_for(
         cpu_cores,
         rec_threads: "default".to_owned(),
         game_dir,
-        benchmark_mode,
         safeguards_on,
     };
     reconcile_constraints(caps, &mut v);
@@ -1343,23 +1328,11 @@ fn reconcile_constraints(caps: &safeguards::HardwareCaps, current: &mut FormValu
     let vram = safeguards::VramTier::from_key(&current.vram_tier)
         .unwrap_or_else(|| safeguards::VramTier::detect(caps.is_uma, caps.dedicated_mb, caps.total_uma_mb));
 
-    if current.benchmark_mode {
-        current.resolution = "3840x2160".to_owned();
-        current.upscaler_mode = "quality".to_owned();
-        current.frame_generation = "off".to_owned();
-        current.console = "series-x".to_owned();
-        current.shadows = "default".to_owned();
-        current.gi = "medium".to_owned();
-        current.texture_detail = "full".to_owned();
-        current.motion_blur = "default".to_owned();
-        current.fps_cap = "60".to_owned();
-    } else {
-        current.resolution = clamp_resolution_for_vram(caps, vram, &current.resolution, safeguards_on);
-    }
+    current.resolution = clamp_resolution_for_vram(caps, vram, &current.resolution, safeguards_on);
 
     let res_tier = safeguards::ResolutionTier::parse_resolution(&current.resolution)
         .unwrap_or(safeguards::ResolutionTier::P1080);
-    let plan = safeguards::derive_plan(caps, ram, vram, res_tier, current.benchmark_mode);
+    let plan = safeguards::derive_plan(caps, ram, vram, res_tier);
 
     let up_items = allowed_upscaler_items(caps);
     current.upscaler = first_or_keep(&up_items, &current.upscaler);
@@ -1373,22 +1346,14 @@ fn reconcile_constraints(caps: &safeguards::HardwareCaps, current: &mut FormValu
     let fggen_items = allowed_fggen_items(caps);
     current.frame_generator = first_or_keep(&fggen_items, &current.frame_generator);
 
-    if current.benchmark_mode || !safeguards::fg_supported(caps, &current.upscaler) {
+    if !safeguards::fg_supported(caps, &current.upscaler) {
         current.frame_generation = "off".to_owned();
     }
 
     if safeguards_on {
         current.card_budget = plan_card_budget_choice(&plan);
-        current.console = if current.benchmark_mode {
-            "series-x".to_owned()
-        } else {
-            plan.console.to_owned()
-        };
-        current.texture_detail = if current.benchmark_mode {
-            "full".to_owned()
-        } else {
-            texture_detail_from_drop(plan.texture_drop).to_owned()
-        };
+        current.console = plan.console.to_owned();
+        current.texture_detail = texture_detail_from_drop(plan.texture_drop).to_owned();
         current.stream_budget = plan_stream_budget_choice(&plan);
         current.kept_mips = plan_kept_mips_choice(&plan);
     } else {
@@ -1428,14 +1393,10 @@ fn save_values_to_disk(
         .unwrap_or_else(|| safeguards::RamTier::detect(caps.os_ram_mb));
     let vram = safeguards::VramTier::from_key(&vals.vram_tier)
         .unwrap_or_else(|| safeguards::VramTier::detect(caps.is_uma, caps.dedicated_mb, caps.total_uma_mb));
-    let res_str = if vals.benchmark_mode {
-        "3840x2160"
-    } else {
-        vals.resolution.as_str()
-    };
+    let res_str = vals.resolution.as_str();
     let res_tier = safeguards::ResolutionTier::parse_resolution(res_str)
         .unwrap_or(safeguards::ResolutionTier::P1080);
-    let plan = safeguards::derive_plan(&caps, ram, vram, res_tier, vals.benchmark_mode);
+    let plan = safeguards::derive_plan(&caps, ram, vram, res_tier);
 
     let (
         console,
@@ -1450,12 +1411,8 @@ fn save_values_to_disk(
         purge_dxil,
     ) = if safeguards_on {
         (
-            if vals.benchmark_mode { "series-x" } else { plan.console },
-            if vals.benchmark_mode {
-                "full"
-            } else {
-                texture_detail_from_drop(plan.texture_drop)
-            },
+            plan.console,
+            texture_detail_from_drop(plan.texture_drop),
             plan_stream_budget_choice(&plan),
             plan_kept_mips_choice(&plan),
             plan.uma_mode,
@@ -1538,7 +1495,6 @@ fn save_values_to_disk(
             ("configured", "1"),
             ("safeguards", if safeguards_on { "on" } else { "off" }),
             ("safeguards_prompted", "1"),
-            ("four_k_output_test", if vals.benchmark_mode { "on" } else { "off" }),
             ("ram_tier", ram.key()),
             ("vram_tier", vram.key()),
             ("console", console),
@@ -1604,7 +1560,7 @@ fn load_or_init_from_disk(
         let vram = safeguards::VramTier::detect(caps.is_uma, caps.dedicated_mb, caps.total_uma_mb);
         let screen_h = unsafe { GetSystemMetrics(1) };
         let res = recommended_default_resolution(&caps, vram, screen_h);
-        let vals = preset_defaults_for(hw, &caps, ram, vram, &res, false, false, game_dir);
+        let vals = preset_defaults_for(hw, &caps, ram, vram, &res, false, game_dir);
         let err = save_values_to_disk(root, hw, recommended, &vals).err();
         return (vals, true, err);
     }
@@ -1623,7 +1579,6 @@ fn load_or_init_from_disk(
     };
 
     let safeguards_on = matches!(ini_val(&opts, "safeguards", "off").as_str(), "1" | "on" | "true" | "enabled");
-    let benchmark_mode = matches!(ini_val(&opts, "four_k_output_test", "off").as_str(), "1" | "on" | "true");
     let ram_tier = ini_val(&opts, "ram_tier", safeguards::RamTier::detect(caps.os_ram_mb).key());
     let vram_tier = ini_val(
         &opts,
@@ -1693,7 +1648,6 @@ fn load_or_init_from_disk(
         cpu_cores: ini_val(&opts, "cpu_cores", "fast"),
         rec_threads: ini_val(&opts, "recording_threads", "default"),
         game_dir,
-        benchmark_mode,
         safeguards_on,
     };
     reconcile_constraints(&caps, &mut vals);
@@ -1879,11 +1833,10 @@ fn render_ui_from_state(hwnd: Hwnd, ui: &UiState) {
         return;
     }
     let caps = caps_from_hw(&ui.hw);
-    let (dirty_mask, dirty_changed, status_text, mem_editable, bm_mode, fg_ok, fsr_ok, up_mode_ok, lat_ok) = {
+    let (dirty_mask, dirty_changed, status_text, mem_editable, fg_ok, fsr_ok, up_mode_ok, lat_ok) = {
         let mut st = ui.state.lock().unwrap_or_else(|e| e.into_inner());
         let plan = reconcile_constraints(&caps, &mut st.current);
         let safeguards_on = st.current.safeguards_on;
-        let bm = st.current.benchmark_mode;
 
         let ram_items = allowed_ram_items(&caps, safeguards_on);
         let ram_tier = safeguards::RamTier::from_key(&st.current.ram_tier)
@@ -1891,7 +1844,7 @@ fn render_ui_from_state(hwnd: Hwnd, ui: &UiState) {
         let vram_items = allowed_vram_items(&caps, safeguards_on);
         let vram_tier = safeguards::VramTier::from_key(&st.current.vram_tier)
             .unwrap_or_else(|| safeguards::VramTier::detect(caps.is_uma, caps.dedicated_mb, caps.total_uma_mb));
-        let res_items = allowed_res_items(&caps, vram_tier, safeguards_on, bm);
+        let res_items = allowed_res_items(&caps, vram_tier, safeguards_on);
         let up_items = allowed_upscaler_items(&caps);
         let fsr_items = allowed_fsr_items(&caps);
         let lat_items = allowed_latency_items(&caps);
@@ -1938,42 +1891,40 @@ fn render_ui_from_state(hwnd: Hwnd, ui: &UiState) {
         let stream_lbl = if plan.stream_budget_mb == 0 { "default".to_owned() } else { format!("{} MB", plan.stream_budget_mb) };
         let status = if new_mask != 0 {
             let count = new_mask.count_ones();
-            let prefix = if bm { "Benchmark Mode (4K)" } else if cur.safeguards_on { "Safeguards ON" } else { "Safeguards OFF" };
+            let prefix = if cur.safeguards_on { "Safeguards ON" } else { "Safeguards OFF" };
             format!("{count} unsaved change(s) highlighted in yellow — click Apply to save or Cancel to discard.  [{prefix} • {} • VRAM {budget_lbl}]", cur.resolution)
         } else if let Some(msg) = st.status_override.take() {
             msg
         } else if !cur.safeguards_on {
             "Safeguards OFF — full native defaults & manual overrides active.".to_owned()
-        } else if bm {
-            format!("Benchmark Mode (4K): 3840x2160 Quality (FG off, Series X) • WDDM VRAM {budget_lbl} • Stream {stream_lbl}")
         } else {
             format!("Safeguards ON: {} • {} • WDDM VRAM {budget_lbl} • Stream {stream_lbl}", plan.console, cur.resolution)
         };
 
-        let fg_ok = !bm && safeguards::fg_supported(&caps, &cur.upscaler);
+        let fg_ok = safeguards::fg_supported(&caps, &cur.upscaler);
         let fsr_ok = cur.upscaler == "fsr" || cur.upscaler == "default";
-        let up_mode_ok = !bm && cur.upscaler != "off";
+        let up_mode_ok = cur.upscaler != "off";
         let lat_ok = safeguards::reflex_supported(&caps);
-        (new_mask, changed, status, !safeguards_on, bm, fg_ok, fsr_ok, up_mode_ok, lat_ok)
+        (new_mask, changed, status, !safeguards_on, fg_ok, fsr_ok, up_mode_ok, lat_ok)
     };
 
     // Enable/disable controls outside the mutex.
-    set_enabled(hwnd, ID_CB_RES, !bm_mode);
+    set_enabled(hwnd, ID_CB_RES, true);
     set_enabled(hwnd, ID_CB_UPMODE, up_mode_ok);
     set_enabled(hwnd, ID_CB_FSRVER, fsr_ok);
     set_enabled(hwnd, ID_CB_FG, fg_ok);
     set_enabled(hwnd, ID_CB_FGGEN, fg_ok);
     set_enabled(hwnd, ID_CB_LATENCY, lat_ok);
-    set_enabled(hwnd, ID_CB_FPS, !bm_mode);
-    set_enabled(hwnd, ID_CB_MBLUR, !bm_mode);
-    set_enabled(hwnd, ID_CB_SHADOWS, !bm_mode);
-    set_enabled(hwnd, ID_CB_GI, !bm_mode);
+    set_enabled(hwnd, ID_CB_FPS, true);
+    set_enabled(hwnd, ID_CB_MBLUR, true);
+    set_enabled(hwnd, ID_CB_SHADOWS, true);
+    set_enabled(hwnd, ID_CB_GI, true);
 
     set_enabled(hwnd, ID_CB_CARDBUDGET, mem_editable);
     set_enabled(hwnd, ID_CB_STREAM, mem_editable);
     set_enabled(hwnd, ID_CB_MIPS, mem_editable);
-    set_enabled(hwnd, ID_CB_CONSOLE, mem_editable && !bm_mode);
-    set_enabled(hwnd, ID_CB_TEXDETAIL, mem_editable && !bm_mode);
+    set_enabled(hwnd, ID_CB_CONSOLE, mem_editable);
+    set_enabled(hwnd, ID_CB_TEXDETAIL, mem_editable);
 
     set_control_text(
         hwnd,
@@ -2413,7 +2364,6 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                             vram,
                             &req_res,
                             st.current.safeguards_on,
-                            st.current.benchmark_mode,
                             st.current.game_dir.clone(),
                         );
                         st.current = cascaded;
@@ -2833,13 +2783,13 @@ mod tests {
             is_rdna4: false,
             is_intel: false,
         };
-        let safe_8gb = allowed_res_items(&caps, safeguards::VramTier::Gb8, true, false);
+        let safe_8gb = allowed_res_items(&caps, safeguards::VramTier::Gb8, true);
         assert!(safe_8gb.iter().any(|(v, l)| v == "1280x720" && l.contains("HD Ready")));
         assert!(safe_8gb.iter().any(|(v, l)| v == "1920x1080" && l.contains("Full HD")));
         assert!(!safe_8gb.iter().any(|(v, _)| v == "2560x1440"));
         assert!(!safe_8gb.iter().any(|(v, _)| v == "3840x2160"));
 
-        let unlocked = allowed_res_items(&caps, safeguards::VramTier::Gb8, false, false);
+        let unlocked = allowed_res_items(&caps, safeguards::VramTier::Gb8, false);
         assert_eq!(unlocked.len(), CHOICES_RESOLUTION.len());
         assert!(unlocked.iter().any(|(v, l)| v == "2560x1440" && l.contains("(2K)")));
         assert!(unlocked.iter().any(|(v, l)| v == "3840x2160" && l.contains("(4K)")));
@@ -2855,7 +2805,6 @@ mod tests {
             safeguards::RamTier::Gb32Plus,
             safeguards::VramTier::UmaAuto,
             "3440x1440",
-            false,
             false,
             String::new(),
         );
@@ -2889,7 +2838,6 @@ mod tests {
             safeguards::VramTier::Gb6,
             "1920x1080",
             true,
-            false,
             "D:\\Game".to_owned(),
         );
         assert_eq!(vals_6gb.texture_detail, "1 level down");
@@ -2902,52 +2850,6 @@ mod tests {
     }
 
     #[test]
-    fn benchmark_mode_locks_and_restores_prior_values() {
-        let hw = test_hw_amd_uma();
-        let caps = caps_from_hw(&hw);
-        let mut vals = preset_defaults_for(
-            &hw,
-            &caps,
-            safeguards::RamTier::Gb32Plus,
-            safeguards::VramTier::UmaAuto,
-            "2560x1440",
-            false,
-            false,
-            String::new(),
-        );
-        vals.upscaler = "xess".to_owned();
-        vals.upscaler_mode = "balanced".to_owned();
-        vals.frame_generation = "2x".to_owned();
-        vals.fps_cap = "40".to_owned();
-        vals.motion_blur = "off".to_owned();
-        vals.shadows = "medium".to_owned();
-
-        let snap = BenchmarkRestore::from_values(&vals);
-        vals.benchmark_mode = true;
-        reconcile_constraints(&caps, &mut vals);
-        assert_eq!(vals.resolution, "3840x2160");
-        assert_eq!(vals.upscaler_mode, "quality");
-        assert_eq!(vals.frame_generation, "off");
-        assert_eq!(vals.console, "series-x");
-        assert_eq!(vals.shadows, "default");
-        assert_eq!(vals.gi, "medium");
-        assert_eq!(vals.texture_detail, "full");
-        assert_eq!(vals.motion_blur, "default");
-        assert_eq!(vals.fps_cap, "60");
-        assert_eq!(vals.upscaler, "xess"); // upscaler brand stays selectable
-
-        vals.benchmark_mode = false;
-        snap.apply_to(&mut vals);
-        reconcile_constraints(&caps, &mut vals);
-        assert_eq!(vals.resolution, "2560x1440");
-        assert_eq!(vals.upscaler_mode, "balanced");
-        assert_eq!(vals.frame_generation, "2x");
-        assert_eq!(vals.fps_cap, "40");
-        assert_eq!(vals.motion_blur, "off");
-        assert_eq!(vals.shadows, "medium");
-    }
-
-    #[test]
     fn dirty_mask_sets_and_clears_on_revert() {
         let hw = test_hw_amd_uma();
         let caps = caps_from_hw(&hw);
@@ -2957,7 +2859,6 @@ mod tests {
             safeguards::RamTier::Gb32Plus,
             safeguards::VramTier::UmaAuto,
             "2560x1440",
-            false,
             false,
             String::new(),
         );
@@ -2987,7 +2888,6 @@ mod tests {
             safeguards::RamTier::Gb32Plus,
             safeguards::VramTier::UmaAuto,
             "2560x1440",
-            false,
             false,
             String::new(),
         );

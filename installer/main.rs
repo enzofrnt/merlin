@@ -978,16 +978,12 @@ fn perform_install(cfg: &InstallConfig) -> Result<String, String> {
     let dst_data = dst_runner.join("data").join("7952987A");
     let dst_cache = dst_runner.join("cache");
     let dst_logs = dst_runner.join("logs");
-    let dst_bench = dst_runner.join("bench");
 
     if !cfg.dry_run {
         fs::create_dir_all(&dst_bin).map_err(|e| format!("Failed to create runner\\bin: {e}"))?;
         fs::create_dir_all(&dst_data).map_err(|e| format!("Failed to create runner\\data: {e}"))?;
         fs::create_dir_all(&dst_cache).map_err(|e| format!("Failed to create runner\\cache: {e}"))?;
         fs::create_dir_all(&dst_logs).map_err(|e| format!("Failed to create runner\\logs: {e}"))?;
-        fs::create_dir_all(dst_bench.join("reports")).map_err(|e| format!("Failed to create runner\\bench\\reports: {e}"))?;
-        fs::create_dir_all(dst_bench.join("golden")).map_err(|e| format!("Failed to create runner\\bench\\golden: {e}"))?;
-        fs::create_dir_all(dst_bench.join("suites")).map_err(|e| format!("Failed to create runner\\bench\\suites: {e}"))?;
     }
 
     if src_launcher.is_file() {
@@ -1002,29 +998,13 @@ fn perform_install(cfg: &InstallConfig) -> Result<String, String> {
         }
     }
 
-    // Optional VIrage headless package (`runner\virage\`) if bundled in payload.
+    // VIrage headless benchmark package (`runner\virage\`) bundled in payload.
     let src_virage = effective_source.join("runner").join("virage");
     if src_virage.is_dir() {
         let dst_virage = dst_runner.join("virage");
         let mut virage_files = 0usize;
         copy_dir_recursive(&src_virage, &dst_virage, cfg.dry_run, &mut virage_files)?;
         log.push(format!("Installed VIrage bundle ({virage_files} files) -> {}", dst_virage.display()));
-    }
-
-    // Seed default golden benchmark snapshot if not already present (never overwrite user saves).
-    let dst_golden_saves = dst_bench.join("golden").join("default").join("7952987A").join("saves");
-    if !dst_golden_saves.is_dir() {
-        let src_golden = [
-            effective_source.join("runner").join("bench").join("golden").join("default"),
-            effective_source.join("presets").join("golden").join("default"),
-        ]
-        .into_iter()
-        .find(|p| p.join("7952987A").join("saves").is_dir());
-        if let Some(sg) = src_golden {
-            let mut g_count = 0usize;
-            copy_dir_recursive(&sg, &dst_bench.join("golden").join("default"), cfg.dry_run, &mut g_count)?;
-            log.push(format!("Seeded golden benchmark snapshot ({g_count} files) -> {}", dst_bench.join("golden").join("default").display()));
-        }
     }
 
     // Install presets\ folder so GameSetup.exe can switch between 6GB..16GB+ and UMA Auto presets anytime.
@@ -1236,7 +1216,6 @@ const ID_CHK_NVPROFILE: i32 = 111;
 const ID_CB_RAM_TIER: i32 = 112;
 const ID_CB_VRAM_TIER: i32 = 113;
 const ID_CB_RES: i32 = 114;
-const ID_CHK_4K_TEST: i32 = 115;
 const ID_CHK_SAFEGUARDS: i32 = 116;
 const ID_CHK_KEEP_SETTINGS: i32 = 117;
 
@@ -1344,16 +1323,13 @@ fn inst_vram_items(caps: &safeguards::HardwareCaps, on: bool) -> Vec<(String, St
         .collect()
 }
 
-fn inst_res_items(caps: &safeguards::HardwareCaps, vram: safeguards::VramTier, on: bool, four_k: bool) -> Vec<(String, String)> {
-    if four_k {
-        return vec![("3840x2160".to_owned(), "3840x2160 (4K — Benchmark Mode)".to_owned())];
-    }
+fn inst_res_items(caps: &safeguards::HardwareCaps, vram: safeguards::VramTier, on: bool) -> Vec<(String, String)> {
     INST_RESOLUTIONS
         .iter()
         .filter(|(val, _)| {
             let tier = safeguards::ResolutionTier::parse_resolution(val)
                 .unwrap_or(safeguards::ResolutionTier::P1080);
-            safeguards::is_resolution_allowed(caps, vram, tier, on, false)
+            safeguards::is_resolution_allowed(caps, vram, tier, on)
         })
         .map(|(val, label)| ((*val).to_owned(), (*label).to_owned()))
         .collect()
@@ -1365,7 +1341,6 @@ fn inst_sync(hwnd: Hwnd, ui: &UiState, init: bool) {
     }
     let caps = caps_from_hw(&ui.hw);
     let safeguards_on = inst_is_checked(hwnd, ID_CHK_SAFEGUARDS);
-    let four_k_test = inst_is_checked(hwnd, ID_CHK_4K_TEST);
     let keep = inst_is_checked(hwnd, ID_CHK_KEEP_SETTINGS);
 
     let ram_items = inst_ram_items(&caps, safeguards_on);
@@ -1389,7 +1364,7 @@ fn inst_sync(hwnd: Hwnd, ui: &UiState, init: bool) {
         .unwrap_or_else(|| safeguards::VramTier::detect(caps.is_uma, caps.dedicated_mb, caps.total_uma_mb));
 
     let total_uma = if caps.total_uma_mb > 0 { caps.total_uma_mb } else { caps.os_ram_mb };
-    let res_items = inst_res_items(&caps, vram, safeguards_on, four_k_test);
+    let res_items = inst_res_items(&caps, vram, safeguards_on);
     let pref_res = if init {
         safeguards::max_resolution_for(vram, total_uma).resolution_str().to_owned()
     } else {
@@ -1400,24 +1375,18 @@ fn inst_sync(hwnd: Hwnd, ui: &UiState, init: bool) {
         .unwrap_or(safeguards::ResolutionTier::P1080);
 
     unsafe {
-        for id in [ID_CB_RAM_TIER, ID_CB_VRAM_TIER] {
+        for id in [ID_CB_RAM_TIER, ID_CB_VRAM_TIER, ID_CB_RES] {
             let h = GetDlgItem(hwnd, id);
             if !h.is_null() { EnableWindow(h, if keep { 0 } else { 1 }); }
         }
-        let hres = GetDlgItem(hwnd, ID_CB_RES);
-        if !hres.is_null() { EnableWindow(hres, if keep || four_k_test { 0 } else { 1 }); }
-        let h4k = GetDlgItem(hwnd, ID_CHK_4K_TEST);
-        if !h4k.is_null() { EnableWindow(h4k, if keep { 0 } else { 1 }); }
     }
 
     if !init {
-        let plan = safeguards::derive_plan(&caps, ram, vram, res, four_k_test);
+        let plan = safeguards::derive_plan(&caps, ram, vram, res);
         let budget = if plan.card_budget_mb == 0 { "auto".to_owned() } else { format!("{} MB", plan.card_budget_mb) };
         let stream = if plan.stream_budget_mb == 0 { "default".to_owned() } else { format!("{} MB", plan.stream_budget_mb) };
         let mode = if keep {
             "Runtime upgrade mode: existing settings.ini will be preserved.".to_owned()
-        } else if four_k_test {
-            format!("4K Output Test: 3840x2160 Quality (FG off, Series X) • WDDM VRAM {budget} • Stream {stream}")
         } else if !safeguards_on {
             format!("Safeguards OFF: {} • {} • {} • WDDM VRAM {budget}", ram.label(), vram.label(), res.resolution_str())
         } else {
@@ -1686,19 +1655,14 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                     518, 278, 226, 220, ID_CB_RES, ui.font_regular,
                 );
                 make_child(
-                    hwnd, hinst, "BUTTON", "Benchmark Mode (4K Output Test)",
-                    WS_TABSTOP | BS_AUTOCHECKBOX, 0,
-                    18, 306, 236, 22, ID_CHK_4K_TEST, ui.font_bold,
-                );
-                make_child(
                     hwnd, hinst, "BUTTON", "Enable Safeguards",
                     WS_TABSTOP | BS_AUTOCHECKBOX, 0,
-                    264, 306, 148, 22, ID_CHK_SAFEGUARDS, ui.font_regular,
+                    18, 306, 158, 22, ID_CHK_SAFEGUARDS, ui.font_regular,
                 );
                 make_child(
                     hwnd, hinst, "BUTTON", "Keep existing settings.ini (upgrade runtime only)",
                     WS_TABSTOP | BS_AUTOCHECKBOX, 0,
-                    420, 306, 324, 22, ID_CHK_KEEP_SETTINGS, ui.font_regular,
+                    196, 306, 340, 22, ID_CHK_KEEP_SETTINGS, ui.font_regular,
                 );
                 inst_sync(hwnd, ui, true);
 
@@ -1774,7 +1738,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                 return 0;
             }
             match id {
-                ID_CHK_4K_TEST | ID_CHK_SAFEGUARDS | ID_CHK_KEEP_SETTINGS => {
+                ID_CHK_SAFEGUARDS | ID_CHK_KEEP_SETTINGS => {
                     if let Some(ui) = UI.get() {
                         inst_sync(hwnd, ui, false);
                     }
@@ -1800,7 +1764,6 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                     }
                     let game_text = get_control_text(hwnd, ID_EDIT_GAME);
                     let safeguards_on = inst_is_checked(hwnd, ID_CHK_SAFEGUARDS);
-                    let four_k_test = inst_is_checked(hwnd, ID_CHK_4K_TEST);
                     let keep_existing = inst_is_checked(hwnd, ID_CHK_KEEP_SETTINGS);
                     let caps = caps_from_hw(&ui.hw);
                     let ram_key = inst_read_combo(hwnd, ID_CB_RAM_TIER);
@@ -1812,11 +1775,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                     let res_str = inst_read_combo(hwnd, ID_CB_RES);
                     let res_tier = safeguards::ResolutionTier::parse_resolution(&res_str)
                         .unwrap_or(safeguards::ResolutionTier::P1080);
-                    let plan = safeguards::derive_plan(&caps, ram_tier, vram_tier, res_tier, four_k_test);
+                    let plan = safeguards::derive_plan(&caps, ram_tier, vram_tier, res_tier);
                     let preset = if keep_existing {
                         PresetId::KeepExisting
-                    } else if four_k_test {
-                        PresetId::Quality4K
                     } else {
                         ui.recommended_preset
                     };
@@ -1856,7 +1817,6 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                                 let settings_file = cfg.install_dir.join("runner").join("data").join("7952987A").join("settings.ini");
                                 let _ = upsert_option_key(&opts_file, "configured", "1");
                                 let _ = upsert_option_key(&opts_file, "safeguards", if safeguards_on { "on" } else { "off" });
-                                let _ = upsert_option_key(&opts_file, "four_k_output_test", if four_k_test { "on" } else { "off" });
                                 let _ = upsert_option_key(&opts_file, "ram_tier", ram_tier.key());
                                 let _ = upsert_option_key(&opts_file, "vram_tier", vram_tier.key());
                                 let _ = upsert_option_key(&opts_file, "console", plan.console);
@@ -1868,13 +1828,9 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                                 let _ = upsert_option_key(&opts_file, "alias_share", plan.alias_share);
                                 let _ = upsert_option_key(&opts_file, "drawn_cap", &plan.drawn_cap.to_string());
                                 let _ = upsert_option_key(&opts_file, "purge_dxil", plan.purge_dxil);
-                                let saved_res = if four_k_test { "3840x2160" } else { res_str.as_str() };
-                                let _ = upsert_option_key(&settings_file, "resolution", saved_res);
+                                let _ = upsert_option_key(&settings_file, "resolution", res_str.as_str());
                                 let _ = upsert_option_key(&settings_file, "upscaler_mode", plan.upscaler_mode);
-                                let _ = upsert_option_key(&settings_file, "texture_detail", if four_k_test { "full" } else { inst_texture_detail(plan.texture_drop) });
-                                if four_k_test {
-                                    let _ = upsert_option_key(&settings_file, "frame_generation", "off");
-                                }
+                                let _ = upsert_option_key(&settings_file, "texture_detail", inst_texture_detail(plan.texture_drop));
                             }
                             let full = format!("Installation complete!\r\n\r\n{summary}");
                             set_control_text(hwnd, ID_EDIT_LOG, &full);

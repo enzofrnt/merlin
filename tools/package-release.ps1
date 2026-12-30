@@ -6,12 +6,13 @@
       3. MERLIN-<Version>-SHA256SUMS.txt           (SHA-256 checksums for GitHub Releases)
 
 .DESCRIPTION
-    Stages launch.exe, GameSetup.exe, uninstall.exe and runner\bin\* (merlin.exe,
-    FSR, D3D12 Agility SDK, shader-replace, SDL3, VC runtime DLLs) from the install
-    folder, plus presets\*, runner\options.ini, runner\controls.ini, runner\bindings.ini,
-    README.md, CHANGELOG.md, CREDITS.md and LICENSE from the repo, and
-    runner\BUILD.txt with its release/build/date lines stamped with -Version. Strictly excludes
-    game files, user saves, logs, and local shader caches.
+    Stages launch.exe, GameSetup.exe, uninstall.exe, runner\bin\* (merlin.exe, FSR, XeSS,
+    DittoSR, D3D12 Agility SDK, shader-replace, SDL3, VC runtime DLLs), and runner\virage\*
+    (unmodified VIrage headless bundle + GPL-3.0 notices) from the install folder, plus
+    presets\*, runner\options.ini, runner\controls.ini, runner\bindings.ini, README.md,
+    CHANGELOG.md, CREDITS.md and LICENSE from the repo, and runner\BUILD.txt with its
+    release/build/date lines stamped with -Version. Strictly excludes game files, user saves,
+    logs, and local shader caches.
 
     Layout: <RepoDir> (parent of tools\), <WorkspaceRoot>\installed (-InstallDir),
     <WorkspaceRoot>\dist (-OutDir). The installer stub (-StubExe) defaults to
@@ -25,7 +26,8 @@ param(
     [string]$WorkspaceRoot = "",
     [string]$InstallDir = "",
     [string]$StubExe = "",
-    [string]$OutDir = ""
+    [string]$OutDir = "",
+    [switch]$AllowMissingVirage
 )
 
 $ErrorActionPreference = "Stop"
@@ -55,6 +57,14 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
 
 if ($Version -match '-dirty$') {
     throw "Version gate failed: refusing to package dirty version '$Version'. Commit and tag cleanly before packaging."
+}
+
+# Git source hygiene guardrail: refuse packaging if any VIrage binaries/tracks or golden saves are tracked in Git.
+$trackedForbidden = @(git -C $RepoDir ls-files | Where-Object {
+    $_ -match '(^|[\\/])virage[\\/]|(^|[\\/])VIrage\.(asi|dll|ini)$|(^|[\\/])VIrage-App\.exe$|\.flight$|(^|[\\/])presets[\\/]golden([\\/]|$)'
+})
+if ($trackedForbidden.Count -gt 0) {
+    throw "Source hygiene violation: external VIrage or golden-save files are tracked in Git:`n  $($trackedForbidden -join "`n  ")"
 }
 
 $PortableName = "MERLIN-$Version-portable-windows-x64"
@@ -137,10 +147,44 @@ $buildLines = $buildLines | ForEach-Object {
 }
 [System.IO.File]::WriteAllLines((Join-Path $StageRunner "BUILD.txt"), [string[]]$buildLines, (New-Object System.Text.UTF8Encoding $false))
 
-# 3. Verified presets (keep golden saves OUT of portable ZIP)
+# 2b. Bundled VIrage headless benchmark package (staged from installed\runner\virage\, NEVER from Git)
+$SrcVirage = Join-Path $RunnerDir "virage"
+if (Test-Path $SrcVirage) {
+    $StageVirage = Join-Path $StageRunner "virage"
+    Copy-Item $SrcVirage $StageVirage -Recurse -Force
+    $requiredVirageFiles = @(
+        "VIrage-App.exe",
+        "LICENSE",
+        "THIRD_PARTY_LICENSES.txt",
+        "SOURCE.txt",
+        "mods\VIrage.ini",
+        "mods\tracks\virage-reference.toml"
+    )
+    foreach ($relVf in $requiredVirageFiles) {
+        $fullVf = Join-Path $StageVirage $relVf
+        if (-not (Test-Path $fullVf)) {
+            throw "VIrage bundle validation failed: missing required file '$relVf' in $SrcVirage"
+        }
+    }
+    $srcAsi = @("mods\VIrage.asi", "mods\VIrage.dll") | ForEach-Object { Join-Path $SrcVirage $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $srcAsi) {
+        throw "VIrage bundle validation failed: missing mods\VIrage.asi (or VIrage.dll) in $SrcVirage"
+    }
+    $asiLeaf = Split-Path -Leaf $srcAsi
+    $dstAsi = Join-Path $StageVirage "mods\$asiLeaf"
+    if ((Get-FileHash -Algorithm SHA256 -Path $srcAsi).Hash -ne (Get-FileHash -Algorithm SHA256 -Path $dstAsi).Hash) {
+        throw "VIrage bundle validation failed: SHA-256 mismatch on staged $asiLeaf"
+    }
+    $flightCount = @(Get-ChildItem -Path (Join-Path $StageVirage "mods\routes") -Filter "*.flight" -ErrorAction SilentlyContinue).Count
+    if ($flightCount -eq 0) {
+        throw "VIrage bundle validation failed: no .flight routes found in mods\routes"
+    }
+} elseif (-not $AllowMissingVirage) {
+    throw "Required VIrage headless bundle missing at '$SrcVirage'. Extract official virage-v<version>-headless-win-x64.zip into '$SrcVirage' before packaging (or pass -AllowMissingVirage for a dry test)."
+}
+
+# 3. Verified hardware presets
 Copy-Item (Join-Path $RepoDir "presets") (Join-Path $StageDir "presets") -Recurse -Force
-$StagePresetsGolden = Join-Path $StageDir "presets\golden"
-if (Test-Path $StagePresetsGolden) { Remove-Item $StagePresetsGolden -Recurse -Force }
 
 # Safety check: guarantee every [WaveSize(64)] shader override declares min-wave-lanes 64
 # in both the repo and staged runner\bin\shader-replace\ (prevents Wave32 GPU overexposure).
@@ -167,19 +211,19 @@ if ($leftoverPdbs.Count -gt 0) {
     throw "Safety violation: .pdb files found in release staging folder!"
 }
 
-# Safety check: guarantee zero game files, saves, logs, or caches slipped into the portable ZIP
-$forbidden = @("game", "runner\cache", "runner\data", "runner\logs", "presets\golden", "runner\bench\golden")
+# Safety check: guarantee zero game files, saves, logs, or caches slipped into the release payload
+$forbidden = @("game", "runner\cache", "runner\data", "runner\logs", "runner\benchmarks", "runner\bench", "presets\golden")
 foreach ($rel in $forbidden) {
     if (Test-Path (Join-Path $StageDir $rel)) {
-        throw "Safety violation: forbidden path '$rel' found in portable staging folder!"
+        throw "Safety violation: forbidden path '$rel' found in release staging folder!"
     }
 }
 $straySaves = @(Get-ChildItem -Path $StageDir -Recurse -Directory -Filter "saves" -ErrorAction SilentlyContinue)
 if ($straySaves.Count -gt 0) {
-    throw "Safety violation: 'saves' directory found in portable staging folder!"
+    throw "Safety violation: 'saves' directory found in release staging folder!"
 }
 
-# 4. Build clean Portable ZIP archive (zero golden saves)
+# 4. Build clean Portable ZIP archive
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::CreateFromDirectory(
     $StageDir,
@@ -188,53 +232,25 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
     $false
 )
 
-# 5. Build Standalone self-contained MERLIN-<Version>-Setup.exe:
-#    If presets\golden\default\7952987A\saves exists locally, embed it ONLY inside Setup.exe
-#    (kept strictly out of Git source and out of the portable ZIP).
-$GoldenSrc = Join-Path $RepoDir "presets\golden"
-$SetupPayloadZip = $PortableZip
-$TempPayloadZip = $null
+# 5. Build Standalone self-contained MERLIN-<Version>-Setup.exe (identical payload to Portable ZIP):
+#    [MERLIN-Setup.exe stub] + [ZIP payload] + [8B magic "MRLNPKG1" | u64 offset | u64 length]
+$stubBytes = [System.IO.File]::ReadAllBytes($StubExe)
+$zipBytes = [System.IO.File]::ReadAllBytes($PortableZip)
+$payloadOffset = [uint64]$stubBytes.LongLength
+$payloadLen = [uint64]$zipBytes.LongLength
+
+$fs = [System.IO.File]::Create($StandaloneExe)
 try {
-    if (Test-Path (Join-Path $GoldenSrc "default\7952987A\saves")) {
-        $StageBench = Join-Path $StageDir "runner\bench"
-        New-Item -ItemType Directory -Path $StageBench -Force | Out-Null
-        $StageBenchGolden = Join-Path $StageBench "golden"
-        Copy-Item $GoldenSrc $StageBenchGolden -Recurse -Force
-        Get-ChildItem -Path $StageBenchGolden -Recurse -Filter "settings.xml" -ErrorAction SilentlyContinue | Remove-Item -Force
-        $TempPayloadZip = Join-Path $OutDir ".setup-payload-$Version.zip"
-        if (Test-Path $TempPayloadZip) { Remove-Item $TempPayloadZip -Force }
-        [System.IO.Compression.ZipFile]::CreateFromDirectory(
-            $StageDir,
-            $TempPayloadZip,
-            [System.IO.Compression.CompressionLevel]::Optimal,
-            $false
-        )
-        $SetupPayloadZip = $TempPayloadZip
-    }
-
-    # [MERLIN-Setup.exe stub] + [ZIP payload] + [8B magic "MRLNPKG1" | u64 offset | u64 length]
-    $stubBytes = [System.IO.File]::ReadAllBytes($StubExe)
-    $zipBytes = [System.IO.File]::ReadAllBytes($SetupPayloadZip)
-    $payloadOffset = [uint64]$stubBytes.LongLength
-    $payloadLen = [uint64]$zipBytes.LongLength
-
-    $fs = [System.IO.File]::Create($StandaloneExe)
-    try {
-        $fs.Write($stubBytes, 0, $stubBytes.Length)
-        $fs.Write($zipBytes, 0, $zipBytes.Length)
-        $magic = [System.Text.Encoding]::ASCII.GetBytes("MRLNPKG1")
-        $offBytes = [System.BitConverter]::GetBytes($payloadOffset)
-        $lenBytes = [System.BitConverter]::GetBytes($payloadLen)
-        $fs.Write($magic, 0, 8)
-        $fs.Write($offBytes, 0, 8)
-        $fs.Write($lenBytes, 0, 8)
-    } finally {
-        $fs.Dispose()
-    }
+    $fs.Write($stubBytes, 0, $stubBytes.Length)
+    $fs.Write($zipBytes, 0, $zipBytes.Length)
+    $magic = [System.Text.Encoding]::ASCII.GetBytes("MRLNPKG1")
+    $offBytes = [System.BitConverter]::GetBytes($payloadOffset)
+    $lenBytes = [System.BitConverter]::GetBytes($payloadLen)
+    $fs.Write($magic, 0, 8)
+    $fs.Write($offBytes, 0, 8)
+    $fs.Write($lenBytes, 0, 8)
 } finally {
-    if ($TempPayloadZip -and (Test-Path $TempPayloadZip)) {
-        Remove-Item $TempPayloadZip -Force
-    }
+    $fs.Dispose()
 }
 
 # 6. Emit SHA-256 checksums for GitHub Releases

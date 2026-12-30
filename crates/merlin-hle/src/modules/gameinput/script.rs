@@ -505,17 +505,10 @@ struct Scripted {
 
 impl Scripted {
     fn log_step(frame: u64, elapsed: Duration, step_what: &What) {
-        if merlin_gpu::run_info::is_benchmark() {
-            tracing::info!(
-                "input script: frame {frame}, {:.1} s: {step_what}",
-                elapsed.as_secs_f64()
-            );
-        } else {
-            tracing::debug!(
-                "input script: frame {frame}, {:.1} s: {step_what}",
-                elapsed.as_secs_f64()
-            );
-        }
+        tracing::debug!(
+            "input script: frame {frame}, {:.1} s: {step_what}",
+            elapsed.as_secs_f64()
+        );
     }
 
     fn hold_key(&mut self, key: KeyDef) {

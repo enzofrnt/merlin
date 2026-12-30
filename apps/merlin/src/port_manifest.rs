@@ -12,7 +12,6 @@ const MAX_VALUE_CHARS: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JsonVal {
     Str(String),
-    Int(i64),
     Uint(u64),
     Bool(bool),
 }
@@ -111,9 +110,6 @@ fn push_val(out: &mut String, val: &JsonVal) -> bool {
             out.push('"');
             out.push_str(&escape_json(&clean));
             out.push('"');
-        }
-        JsonVal::Int(n) => {
-            let _ = write!(out, "{n}");
         }
         JsonVal::Uint(n) => {
             let _ = write!(out, "{n}");

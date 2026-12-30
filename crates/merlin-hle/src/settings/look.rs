@@ -833,7 +833,6 @@ fn view(s: &mut State) -> View {
             let mut notes = Vec::new();
             if opt.def.key == "resolution"
                 && merlin_gpu::run_info::safeguards_enabled()
-                && !merlin_gpu::run_info::is_4k_output_test()
             {
                 if let Ok(raw) = std::env::var("MERLIN_SAFEGUARD_MAX_RES") {
                     notes.push(format!(

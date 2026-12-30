@@ -63,7 +63,7 @@ pub fn prepare_offline(
         }
     }
 
-    let shaders_total = unique.len() as u64;
+    let shaders_raw_total = unique.len() as u64;
     let shaders_ready = AtomicU64::new(0);
     let shaders_unsupported = AtomicU64::new(0);
     let next_idx = AtomicUsize::new(0);
@@ -72,24 +72,28 @@ pub fn prepare_offline(
     let all_shaders: Mutex<Vec<(String, Arc<Shader>)>> = Mutex::new(Vec::new());
     let last_emit = Mutex::new(Instant::now());
 
-    // Emit initial empty progress line so callers see activity immediately.
+    // Unsupported shaders/pipelines are excluded from totals per Issue #181 so they
+    // do not prevent `ready` / exit code 0 when all supported entries are warm.
     let make_snapshot = |has_recorded: bool,
-                         p_total: u64,
+                         p_raw_total: u64,
                          p_ready: u64,
                          p_failed: u64,
-                         p_unsup: u64| PrepSummary {
-        port_version: port_version.to_owned(),
-        shader_build_hex: shader_build_hex.clone(),
-        adapter_pci: adapter_pci.clone(),
-        driver_version: driver_version.clone(),
-        has_recorded_psos: has_recorded,
-        shaders_total,
-        shaders_ready: shaders_ready.load(Ordering::Relaxed),
-        shaders_unsupported: shaders_unsupported.load(Ordering::Relaxed),
-        pipelines_total: p_total,
-        pipelines_ready: p_ready,
-        pipelines_failed: p_failed,
-        pipelines_unsupported: p_unsup,
+                         p_unsup: u64| {
+        let s_unsup = shaders_unsupported.load(Ordering::Relaxed);
+        PrepSummary {
+            port_version: port_version.to_owned(),
+            shader_build_hex: shader_build_hex.clone(),
+            adapter_pci: adapter_pci.clone(),
+            driver_version: driver_version.clone(),
+            has_recorded_psos: has_recorded,
+            shaders_total: shaders_raw_total.saturating_sub(s_unsup),
+            shaders_ready: shaders_ready.load(Ordering::Relaxed),
+            shaders_unsupported: s_unsup,
+            pipelines_total: p_raw_total.saturating_sub(p_unsup),
+            pipelines_ready: p_ready,
+            pipelines_failed: p_failed,
+            pipelines_unsupported: p_unsup,
+        }
     };
     let recorded_list = created::list();
     let has_recorded_psos = !recorded_list.is_empty();
@@ -256,11 +260,12 @@ pub fn prepare_offline(
                         });
                         if passed || made.is_some() {
                             pipelines_ready.fetch_add(1, Ordering::Relaxed);
-                        } else if item
-                            .shaders
-                            .iter()
-                            .any(|s| matches!(s.translated.get(), Some(None)))
-                        {
+                        } else if item.shaders.iter().any(|s| {
+                            matches!(s.translated.get(), Some(None))
+                                || (item.quad
+                                    && s.stage == "pixel"
+                                    && matches!(s.quad.get(), Some(None)))
+                        }) {
                             pipelines_unsupported.fetch_add(1, Ordering::Relaxed);
                         } else {
                             pipelines_failed.fetch_add(1, Ordering::Relaxed);
@@ -300,7 +305,9 @@ pub fn prepare_offline(
         pipelines_failed.load(Ordering::Relaxed),
         pipelines_unsupported.load(Ordering::Relaxed),
     );
-    let _ = blobs::write_prep_summary(&pipeline_dir, &final_summary);
+    if !stop.load(Ordering::Relaxed) {
+        let _ = blobs::write_prep_summary(&pipeline_dir, &final_summary);
+    }
     if let Ok(mut cb) = progress_cb.lock() {
         (*cb)(&final_summary);
     }

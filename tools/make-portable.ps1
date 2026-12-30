@@ -2,7 +2,7 @@
 .SYNOPSIS
     Assembles a clean, self-contained MERLIN portable folder from a source build,
     matching the exact layout and first-run auto-configuration experience of the
-    official portable ZIP (excluding the installer-only golden save).
+    official portable ZIP.
 
 .EXAMPLE
     .\tools\make-portable.ps1
@@ -78,8 +78,12 @@ try {
 
     $presetsDst = Join-Path $OutDir "presets"
     Copy-Item (Join-Path $RepoDir "presets") $presetsDst -Recurse -Force
-    $golden = Join-Path $presetsDst "golden"
-    if (Test-Path $golden) { Remove-Item $golden -Recurse -Force }
+
+    # Optional external VIrage headless bundle if present in installed\runner\virage
+    $installedVirage = Join-Path $installedFallback "runner\virage"
+    if (Test-Path $installedVirage) {
+        Copy-Item $installedVirage (Join-Path $runner "virage") -Recurse -Force
+    }
 
     $today = (Get-Date).ToString("yyyy-MM-dd")
     @(

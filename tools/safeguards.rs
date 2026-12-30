@@ -274,7 +274,6 @@ pub struct SafePlan {
     pub texture_drop: u32,
     pub purge_dxil: &'static str,
     pub uma_mode: &'static str,
-    pub four_k_output_test: bool,
 }
 
 /// Maximum safe output resolution for a VRAM tier.
@@ -338,14 +337,11 @@ pub fn wddm_safe_card_budget_mb(caps: &HardwareCaps, vram: VramTier) -> u64 {
 }
 
 /// Derives the complete safe budget and preset parameters from `(RAM, VRAM, Resolution)`.
-/// When `four_k_output_test` is true, output resolution is fixed at `3840x2160` (`Quality`,
-/// `series-x`) regardless of VRAM tier, while memory budgets stay strictly clamped to WDDM.
 pub fn derive_plan(
     caps: &HardwareCaps,
     ram: RamTier,
     vram: VramTier,
     requested_res: ResolutionTier,
-    four_k_output_test: bool,
 ) -> SafePlan {
     let total_uma = if caps.total_uma_mb > 0 {
         caps.total_uma_mb
@@ -353,18 +349,14 @@ pub fn derive_plan(
         caps.os_ram_mb
     };
     let max_res = max_resolution_for(vram, total_uma);
-    let mut resolution = if four_k_output_test {
-        ResolutionTier::P2160
-    } else {
-        requested_res.min(max_res)
-    };
+    let resolution = requested_res.min(max_res);
 
     let alias_6gb = if caps.is_amd && caps.is_uma && total_uma >= 24_000 {
         "off"
     } else {
         "on"
     };
-    let (mut console, mut upscaler_mode, mut stream_budget_mb, mut kept_mips_mb, alias_share, mut drawn_cap, texture_drop, uma_mode) =
+    let (mut console, upscaler_mode, mut stream_budget_mb, kept_mips_mb, alias_share, mut drawn_cap, texture_drop, uma_mode) =
         match vram {
             VramTier::Gb6 => ("series-s", "performance", 1_800, 128, alias_6gb, 6_000u32, 1u32, "off"),
             VramTier::Gb8 => ("series-s", "balanced", 2_200, 256, "off", 12_000u32, 0u32, "off"),
@@ -385,9 +377,7 @@ pub fn derive_plan(
 
     let (ram_budget_mb, purge_dxil) = match ram {
         RamTier::Gb8 => {
-            if !four_k_output_test {
-                console = "series-s";
-            }
+            console = "series-s";
             stream_budget_mb = if stream_budget_mb == 0 {
                 2_000
             } else {
@@ -400,23 +390,6 @@ pub fn derive_plan(
         RamTier::Gb24 => (ram.ram_budget_mb(), "off"),
         RamTier::Gb32Plus => (0, "off"),
     };
-
-    if four_k_output_test {
-        resolution = ResolutionTier::P2160;
-        upscaler_mode = "quality";
-        console = "series-x";
-        match vram {
-            VramTier::Gb6 | VramTier::Gb8 => {
-                stream_budget_mb = 1_800;
-                kept_mips_mb = kept_mips_mb.min(128);
-            }
-            VramTier::Gb12 => {
-                stream_budget_mb = 2_400;
-                kept_mips_mb = kept_mips_mb.min(256);
-            }
-            VramTier::Gb16Plus | VramTier::UmaAuto => {}
-        }
-    }
 
     SafePlan {
         console,
@@ -431,7 +404,6 @@ pub fn derive_plan(
         texture_drop,
         purge_dxil,
         uma_mode,
-        four_k_output_test,
     }
 }
 
@@ -527,15 +499,14 @@ pub fn is_tier_allowed(detected_rank: u8, candidate_rank: u8, safeguards_on: boo
     !safeguards_on || candidate_rank <= detected_rank
 }
 
-/// Whether a resolution option is selectable under current safeguard & 4K Output Test settings.
+/// Whether a resolution option is selectable under current safeguard settings.
 pub fn is_resolution_allowed(
     caps: &HardwareCaps,
     vram: VramTier,
     res: ResolutionTier,
     safeguards_on: bool,
-    four_k_test: bool,
 ) -> bool {
-    if !safeguards_on || four_k_test {
+    if !safeguards_on {
         return true;
     }
     let total_uma = if caps.total_uma_mb > 0 {
@@ -569,12 +540,9 @@ pub struct ClampOutcome {
 
 /// Checks startup settings against detected hardware safeguards.
 /// When `safeguards_on` is false, returns the request unchanged.
-/// When `four_k_test` is true, resolution and console profile are exempt while
-/// WDDM VRAM, streaming, and kept-mips budgets remain enforced.
 pub fn clamp_runtime_request(
     caps: &HardwareCaps,
     safeguards_on: bool,
-    four_k_test: bool,
     req: RuntimeRequest,
 ) -> ClampOutcome {
     if !safeguards_on {
@@ -591,7 +559,7 @@ pub fn clamp_runtime_request(
     let ram = RamTier::detect(caps.os_ram_mb);
     let vram = VramTier::detect(caps.is_uma, caps.dedicated_mb, caps.total_uma_mb);
     let requested_res = req.resolution.unwrap_or(ResolutionTier::P1080);
-    let plan = derive_plan(caps, ram, vram, requested_res, four_k_test);
+    let plan = derive_plan(caps, ram, vram, requested_res);
 
     let mut out = ClampOutcome {
         console_series_s: req.console_series_s,
@@ -602,7 +570,7 @@ pub fn clamp_runtime_request(
         adjustments: Vec::new(),
     };
 
-    if !four_k_test && plan.console == "series-s" && !out.console_series_s {
+    if plan.console == "series-s" && !out.console_series_s {
         out.console_series_s = true;
         out.adjustments.push(format!(
             "console: series-x -> series-s ({}, {})",
@@ -611,16 +579,14 @@ pub fn clamp_runtime_request(
         ));
     }
 
-    if !four_k_test {
-        if let Some(res) = req.resolution {
-            if res > plan.resolution {
-                out.max_resolution = Some(plan.resolution);
-                out.adjustments.push(format!(
-                    "resolution: {} -> {}",
-                    res.resolution_str(),
-                    plan.resolution.resolution_str()
-                ));
-            }
+    if let Some(res) = req.resolution {
+        if res > plan.resolution {
+            out.max_resolution = Some(plan.resolution);
+            out.adjustments.push(format!(
+                "resolution: {} -> {}",
+                res.resolution_str(),
+                plan.resolution.resolution_str()
+            ));
         }
     }
 
@@ -700,7 +666,6 @@ mod tests {
         let out = clamp_runtime_request(
             &caps,
             true,
-            false,
             RuntimeRequest {
                 console_series_s: false,
                 resolution: Some(ResolutionTier::P2160),
@@ -718,33 +683,10 @@ mod tests {
     }
 
     #[test]
-    fn four_k_output_test_exempts_res_and_console_but_keeps_memory_safeguards() {
-        let caps = caps_rtx4060_wddm_tight();
-        let out = clamp_runtime_request(
-            &caps,
-            true,
-            true,
-            RuntimeRequest {
-                console_series_s: false,
-                resolution: Some(ResolutionTier::P2160),
-                card_budget_mb: None,
-                stream_budget_mb: None,
-                kept_mips_mb: Some(512),
-            },
-        );
-        assert!(!out.console_series_s);
-        assert_eq!(out.max_resolution, None);
-        assert_eq!(out.card_budget_mb, Some(5_600));
-        assert_eq!(out.stream_budget_mb, Some(1_800));
-        assert_eq!(out.kept_mips_mb, Some(128));
-    }
-
-    #[test]
     fn safeguards_off_leaves_all_settings_untouched() {
         let caps = caps_rtx4060_wddm_tight();
         let out = clamp_runtime_request(
             &caps,
-            false,
             false,
             RuntimeRequest {
                 console_series_s: false,
@@ -776,7 +718,6 @@ mod tests {
             RamTier::detect(caps.os_ram_mb),
             VramTier::detect(false, caps.dedicated_mb, 0),
             ResolutionTier::P1440,
-            false,
         );
         assert_eq!(plan.console, "series-s");
         assert_eq!(plan.stream_budget_mb, 2_000);
@@ -819,7 +760,7 @@ mod tests {
         let vram = VramTier::detect(caps.is_uma, caps.dedicated_mb, caps.total_uma_mb);
         assert_eq!(vram, VramTier::UmaAuto);
         assert_eq!(max_resolution_for(vram, caps.total_uma_mb), ResolutionTier::P2160);
-        let plan = derive_plan(&caps, RamTier::Gb32Plus, vram, ResolutionTier::P2160, false);
+        let plan = derive_plan(&caps, RamTier::Gb32Plus, vram, ResolutionTier::P2160);
         assert_eq!(plan.uma_mode, "on");
         assert_eq!(plan.console, "series-x");
         assert_eq!(plan.card_budget_mb, 0);
@@ -836,7 +777,7 @@ mod tests {
             os_ram_mb: 16_384,
             ..Default::default()
         };
-        let p_disc = derive_plan(&discrete, RamTier::Gb8, VramTier::Gb6, ResolutionTier::P1080, false);
+        let p_disc = derive_plan(&discrete, RamTier::Gb8, VramTier::Gb6, ResolutionTier::P1080);
         assert_eq!(p_disc.stream_budget_mb, 1_800);
         assert_eq!(p_disc.alias_share, "on");
 
@@ -848,7 +789,7 @@ mod tests {
             is_amd: true,
             ..Default::default()
         };
-        let p_uma = derive_plan(&large_amd_uma, RamTier::Gb8, VramTier::Gb6, ResolutionTier::P1080, false);
+        let p_uma = derive_plan(&large_amd_uma, RamTier::Gb8, VramTier::Gb6, ResolutionTier::P1080);
         assert_eq!(p_uma.stream_budget_mb, 1_800);
         assert_eq!(p_uma.alias_share, "off");
     }
