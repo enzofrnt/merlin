@@ -27,12 +27,11 @@ impl Default for HostPolicy {
             "ucrtbase.dll",
             "vcruntime140*",
             "msvcp140*",
-            // Off-machine traffic is refused in `modules::net`.
-            "ws2_32.dll",
+            // Networking (`ws2_32.dll`, `winhttp.dll`) is pure offline stubs in
+            // `modules::net`; host networking DLLs are never loaded.
             "bcrypt.dll",
             "crypt32.dll",
             "ncrypt.dll",
-            "winhttp.dll",
             "sspicli.dll",
             "cabinet.dll",
             "avrt.dll",
@@ -43,7 +42,6 @@ impl Default for HostPolicy {
             "msvcp_win.dll",
             "ole32.dll",
             "advapi32.dll",
-            "iphlpapi.dll",
             // The title's crash handler writes minidumps with it (loaded by name).
             "dbghelp.dll",
             // Same APIs as the console's (XAudio2 ordinal 1 is XAudio2Create

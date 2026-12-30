@@ -4,7 +4,7 @@
 //!
 //! | kind | examples | handled by |
 //! |------|----------|------------|
-//! | Windows API sets the console shares with PC | `api-ms-win-core-synch-*`, `ws2_32.dll` | host pass-through, overridden here where console behaviour differs (paths, memory) |
+//! | Windows API sets the console shares with PC | `api-ms-win-core-synch-*` | host pass-through, overridden here where console behaviour differs (paths, memory) |
 //! | console-only system APIs | `xgameruntime.dll`, `xmem.dll`, `d3d12_xs.dll` | implemented here, in [`modules`] |
 //! | anything else | | an unimplemented-import stub from the loader |
 //!
