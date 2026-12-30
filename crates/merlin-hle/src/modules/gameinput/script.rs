@@ -625,7 +625,6 @@ impl Scripted {
                     let _ = std::io::stderr().flush();
                     tracing::info!("benchmark: clean script exit");
                     merlin_gpu::clear_dred_stamp();
-                    merlin_gpu::presentmon::shutdown();
                     super::shutdown();
                     std::process::exit(0);
                 }

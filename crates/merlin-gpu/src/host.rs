@@ -2343,6 +2343,58 @@ pub fn adapter_info() -> (Option<String>, Option<String>) {
     ADAPTER_INFO.get().cloned().unwrap_or((None, None))
 }
 
+/// Lightweight DXGI adapter/driver identity for cache freshness checks without
+/// creating a swap chain, window, or full runtime device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdapterStamp {
+    pub vendor: u32,
+    pub device: u32,
+    pub driver_version: String,
+    pub dxgi_budget_mb: u64,
+}
+
+impl AdapterStamp {
+    pub fn pci_id(&self) -> String {
+        format!("{:04x}:{:04x}", self.vendor, self.device)
+    }
+}
+
+/// Queries the preferred high-performance hardware adapter's PCI ID, driver
+/// version, and live local DXGI budget without opening a window.
+pub fn adapter_stamp() -> Option<AdapterStamp> {
+    let factory = unsafe { CreateDXGIFactory2::<IDXGIFactory6>(DXGI_CREATE_FACTORY_FLAGS(0)) }.ok()?;
+    let mut idx = 0u32;
+    while let Ok(adapter) = unsafe {
+        factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(idx, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE)
+    } {
+        idx += 1;
+        let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+            continue;
+        };
+        if (desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32)) != 0 {
+            continue;
+        }
+        let driver_raw = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }.ok().unwrap_or(0);
+        let driver_version = crate::amdgen::driver_version(driver_raw);
+        let dxgi_budget_mb = adapter
+            .cast::<IDXGIAdapter3>()
+            .ok()
+            .and_then(|a3| {
+                let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+                unsafe { a3.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }.ok()?;
+                Some(info.Budget >> 20)
+            })
+            .unwrap_or(0);
+        return Some(AdapterStamp {
+            vendor: desc.VendorId,
+            device: desc.DeviceId,
+            driver_version,
+            dxgi_budget_mb,
+        });
+    }
+    None
+}
+
 /// Returns the already-initialized host device without lazily creating one.
 pub(crate) fn host_if_ready() -> Option<&'static Host> {
     HOST.get().and_then(|o| o.as_ref())
@@ -15588,7 +15640,6 @@ impl Meter {
         if let Some(before) = self.presented.replace(now) {
             let dt = now - before;
             self.intervals.push(dt.as_micros().min(u128::from(u32::MAX)) as u32);
-            crate::presentmon::record_frame(dt.as_secs_f32() * 1000.0);
         }
         #[cfg(feature = "diagnostics")]
         tracing::trace!(target: "merlin_gpu::frame", token = crate::frame::current(), "present: counted");

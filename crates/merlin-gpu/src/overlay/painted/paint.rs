@@ -17,8 +17,6 @@ pub(super) struct Snapshot {
     pub(super) vram_l1_gb: Option<f32>,
     /// Auto-incremented run ID assigned by `launch.exe`, if any.
     pub(super) run_id: Option<u32>,
-    /// Whether PresentMon SDK CSV capture is actively recording.
-    pub(super) pm_recording: bool,
     /// Whether any frame counts yet (until then the figures show "--").
     pub(super) counted: bool,
 }

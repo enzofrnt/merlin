@@ -271,7 +271,6 @@ pub fn run(
         merlin_hle::console::current().name(),
         merlin_hle::run_info::active_summary()
     );
-    merlin_hle::presentmon::init_from_env();
     merlin_hle::cardmem::ask(card_budget.map(|mb| mb << 20));
     let dlls = merlin_loader::load_title_dlls(image.info(), title_dir, &images, &wanted)?;
     for (name, dll) in &dlls {
@@ -379,7 +378,6 @@ pub fn run(
     struct PadReleaseGuard;
     impl Drop for PadReleaseGuard {
         fn drop(&mut self) {
-            merlin_hle::presentmon::shutdown();
             merlin_hle::modules::gameinput::shutdown();
         }
     }
@@ -481,6 +479,33 @@ pub fn run(
     merlin_hle::runtime::set_title_dll_loader(Box::new(move |file| {
         late.load(file, show).map_err(|e| format!("{e:#}"))
     }));
+    // SAFETY: imports are bound; write port manifest & start optional metrics collector before title code runs.
+    let stamp = merlin_hle::adapter_stamp();
+    let version = crate::port_manifest::port_version();
+    let prep = crate::port_cli::inspect_preparation(&cfg, &version, stamp.as_ref());
+    let (settings, mut info) = crate::port_cli::collect_effective_fields(
+        console,
+        Some(&settings_path),
+        stream_budget,
+        card_budget,
+        Some(&hash),
+        stamp.as_ref().map(|s| s.dxgi_budget_mb),
+    );
+    info.insert("warmup.state".into(), crate::port_manifest::JsonVal::Str(prep.state.into()));
+    if let Some(t) = prep.pipelines_total {
+        info.insert("warmup.pipelines_total".into(), crate::port_manifest::JsonVal::Uint(t));
+    }
+    if let Some(r) = prep.pipelines_ready {
+        info.insert("warmup.pipelines_ready".into(), crate::port_manifest::JsonVal::Uint(r));
+    }
+    crate::port_manifest::write_if_requested(&crate::port_manifest::PortSnapshot {
+        version,
+        commit: crate::port_manifest::port_commit(),
+        settings,
+        info,
+        preparation: None,
+    });
+    let _metrics_guard = crate::metrics::start_if_requested();
     // SAFETY: imports are bound; from here on we run title code.
     let main = unsafe { Arc::new(image).spawn_main(dlls, merlin_hle::modules::placement::title_thread)? };
     let code = main

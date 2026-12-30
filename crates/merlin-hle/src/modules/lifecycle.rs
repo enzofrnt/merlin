@@ -643,7 +643,6 @@ pub fn wait_for_previous() {
 
 fn end() {
     // Release any stiff DualSense triggers and stop pad rumble before terminating.
-    merlin_gpu::presentmon::shutdown();
     super::gameinput::shutdown();
     // Compiled host pipelines kept for the next run.
     merlin_gpu::pipeline::save_pipeline_cache();

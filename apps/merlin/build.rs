@@ -61,6 +61,24 @@ fn main() {
     if let Some(version) = version {
         println!("cargo:rustc-env=MERLIN_VERSION={version}");
     }
+    println!("cargo:rerun-if-env-changed=MERLIN_RELEASE_COMMIT");
+    let commit = std::env::var("MERLIN_RELEASE_COMMIT")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+        .or_else(|| {
+            let out = std::process::Command::new("git")
+                .args(["rev-parse", "--short", "HEAD"])
+                .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(".."))
+                .output()
+                .ok()?;
+            (out.status.success())
+                .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+                .filter(|v| !v.is_empty())
+        });
+    if let Some(commit) = commit {
+        println!("cargo:rustc-env=MERLIN_COMMIT={commit}");
+    }
     replacements();
 }
 

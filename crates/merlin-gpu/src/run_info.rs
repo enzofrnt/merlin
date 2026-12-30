@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// reloads `options.ini`, allocates the next run number, and opens a fresh log.
 pub const EXIT_RELAUNCH: i32 = 75;
 
-/// Exit code returned to `launch.exe` when the user chooses "Run Benchmark (Fresh)"
-/// in the F9 Run Menu, handing off cleanly to `benchmark.exe --single`.
+/// Exit code returned to `launch.exe` when the user chooses "Run Benchmark (VIrage)"
+/// in the F9 Run Menu, handing off cleanly to `launch.exe --benchmark`.
 pub const EXIT_BENCHMARK: i32 = 76;
 
 static MARKERS: AtomicU32 = AtomicU32::new(0);

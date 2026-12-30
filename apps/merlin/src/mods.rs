@@ -86,23 +86,42 @@ pub fn load_mfg() {
     }
 }
 
-/// Loads `.dll` and `.asi` mods from `<merlin-root>\mods`, `<exe-dir>\mods`, and `%LOCALAPPDATA%\merlin\mods`.
+/// Resolves which mod directories to scan. When `MERLIN_MODS_DIR` is set and
+/// non-empty, it is returned exclusively so benchmark runs never load unrelated
+/// user mods from default folders.
+fn resolve_mod_dirs(
+    mods_dir_env: Option<&str>,
+    exe: Option<&Path>,
+    local_appdata: Option<&Path>,
+) -> Vec<PathBuf> {
+    if let Some(explicit) = mods_dir_env.map(str::trim).filter(|v| !v.is_empty()) {
+        return vec![PathBuf::from(explicit)];
+    }
+    let mut dirs = Vec::new();
+    if let Some(exe) = exe
+        && let Some(bin_dir) = exe.parent()
+    {
+        if let Some(root) = bin_dir.parent() {
+            dirs.push(root.join("mods"));
+        }
+        dirs.push(bin_dir.join("mods"));
+    }
+    if let Some(local) = local_appdata {
+        dirs.push(local.join("xbox").join("mods"));
+    }
+    dirs
+}
+
+/// Loads `.dll` and `.asi` mods from `MERLIN_MODS_DIR` (exclusively when set),
+/// or from `<merlin-root>\mods`, `<exe-dir>\mods`, and `%LOCALAPPDATA%\xbox\mods`.
 pub fn load_mods() {
     if std::env::var("MERLIN_NO_MODS").is_ok_and(|v| v.trim() == "1") {
         return;
     }
-    let mut dirs = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(bin_dir) = exe.parent() {
-            if let Some(root) = bin_dir.parent() {
-                dirs.push(root.join("mods"));
-            }
-            dirs.push(bin_dir.join("mods"));
-        }
-    }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        dirs.push(local.join("xbox").join("mods"));
-    }
+    let explicit = std::env::var("MERLIN_MODS_DIR").ok();
+    let exe = std::env::current_exe().ok();
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let dirs = resolve_mod_dirs(explicit.as_deref(), exe.as_deref(), local.as_deref());
 
     let mut seen_names: HashSet<String> = HashSet::new();
     let mut dlls: Vec<PathBuf> = Vec::new();
@@ -146,5 +165,34 @@ pub fn load_mods() {
                 eprintln!("Mod {name} did not load (Windows error {code}): running without it.");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_mod_dirs;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn explicit_mods_dir_is_exclusive() {
+        let dirs = resolve_mod_dirs(
+            Some(r"D:\isolated\mods"),
+            Some(Path::new(r"D:\merlin\runner\bin\merlin.exe")),
+            Some(Path::new(r"C:\Users\Test\AppData\Local")),
+        );
+        assert_eq!(dirs, vec![PathBuf::from(r"D:\isolated\mods")]);
+    }
+
+    #[test]
+    fn empty_or_missing_mods_dir_uses_defaults() {
+        let dirs = resolve_mod_dirs(
+            Some("   "),
+            Some(Path::new(r"D:\merlin\runner\bin\merlin.exe")),
+            Some(Path::new(r"C:\Users\Test\AppData\Local")),
+        );
+        assert_eq!(dirs.len(), 3);
+        assert_eq!(dirs[0], PathBuf::from(r"D:\merlin\runner\mods"));
+        assert_eq!(dirs[1], PathBuf::from(r"D:\merlin\runner\bin\mods"));
+        assert_eq!(dirs[2], PathBuf::from(r"C:\Users\Test\AppData\Local\xbox\mods"));
     }
 }

@@ -873,7 +873,6 @@ fn normalize_texture_detail(raw: &str) -> &'static str {
 
 const ID_CB_RAM_TIER: i32 = 203;
 const ID_CB_VRAM_TIER: i32 = 204;
-const ID_CHK_4K_TEST: i32 = 205;
 const ID_CHK_SAFEGUARDS: i32 = 206;
 const ID_GRP_MEMORY: i32 = 207;
 
@@ -911,6 +910,7 @@ const ID_BTN_LAUNCH: i32 = 240;
 const ID_BTN_APPLY: i32 = 241;
 const ID_BTN_CLOSE: i32 = 242;
 const ID_BTN_CANCEL: i32 = 243;
+const ID_BTN_BENCHMARK: i32 = 244;
 
 fn dirty_bit(id: i32) -> Option<u32> {
     match id {
@@ -940,13 +940,12 @@ fn dirty_bit(id: i32) -> Option<u32> {
         ID_CB_CPUCORES => Some(23),
         ID_CB_RECTHREADS => Some(24),
         ID_EDIT_GAMEDIR => Some(25),
-        ID_CHK_4K_TEST => Some(26),
         ID_CHK_SAFEGUARDS => Some(27),
         _ => None,
     }
 }
 
-const ALL_TRACKED_IDS: [i32; 28] = [
+const ALL_TRACKED_IDS: [i32; 27] = [
     ID_CB_RAM_TIER,
     ID_CB_VRAM_TIER,
     ID_CB_RES,
@@ -973,7 +972,6 @@ const ALL_TRACKED_IDS: [i32; 28] = [
     ID_CB_CPUCORES,
     ID_CB_RECTHREADS,
     ID_EDIT_GAMEDIR,
-    ID_CHK_4K_TEST,
     ID_CHK_SAFEGUARDS,
 ];
 
@@ -1013,47 +1011,6 @@ struct FormValues {
     safeguards_on: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct BenchmarkRestore {
-    resolution: String,
-    upscaler_mode: String,
-    frame_generation: String,
-    console: String,
-    shadows: String,
-    gi: String,
-    texture_detail: String,
-    motion_blur: String,
-    fps_cap: String,
-}
-
-impl BenchmarkRestore {
-    fn from_values(v: &FormValues) -> Self {
-        Self {
-            resolution: v.resolution.clone(),
-            upscaler_mode: v.upscaler_mode.clone(),
-            frame_generation: v.frame_generation.clone(),
-            console: v.console.clone(),
-            shadows: v.shadows.clone(),
-            gi: v.gi.clone(),
-            texture_detail: v.texture_detail.clone(),
-            motion_blur: v.motion_blur.clone(),
-            fps_cap: v.fps_cap.clone(),
-        }
-    }
-
-    fn apply_to(self, v: &mut FormValues) {
-        v.resolution = self.resolution;
-        v.upscaler_mode = self.upscaler_mode;
-        v.frame_generation = self.frame_generation;
-        v.console = self.console;
-        v.shadows = self.shadows;
-        v.gi = self.gi;
-        v.texture_detail = self.texture_detail;
-        v.motion_blur = self.motion_blur;
-        v.fps_cap = self.fps_cap;
-    }
-}
-
 fn compute_dirty_mask(committed: &FormValues, current: &FormValues) -> u64 {
     let mut mask = 0u64;
     let mut mark = |id: i32, changed: bool| {
@@ -1087,7 +1044,6 @@ fn compute_dirty_mask(committed: &FormValues, current: &FormValues) -> u64 {
     mark(ID_CB_CPUCORES, committed.cpu_cores != current.cpu_cores);
     mark(ID_CB_RECTHREADS, committed.rec_threads != current.rec_threads);
     mark(ID_EDIT_GAMEDIR, committed.game_dir.trim() != current.game_dir.trim());
-    mark(ID_CHK_4K_TEST, committed.benchmark_mode != current.benchmark_mode);
     mark(ID_CHK_SAFEGUARDS, committed.safeguards_on != current.safeguards_on);
     mask
 }
@@ -1752,7 +1708,6 @@ struct AppState {
     committed: FormValues,
     current: FormValues,
     combo_items: HashMap<i32, Vec<(String, String)>>,
-    pre_benchmark: Option<BenchmarkRestore>,
     status_override: Option<String>,
 }
 
@@ -1972,7 +1927,6 @@ fn render_ui_from_state(hwnd: Hwnd, ui: &UiState) {
         sync_combo(hwnd, &mut st.combo_items, ID_CB_RECTHREADS, static_items(CHOICES_REC_THREADS), &cur.rec_threads);
 
         let _ = ram_tier;
-        set_checked(hwnd, ID_CHK_4K_TEST, cur.benchmark_mode);
         set_checked(hwnd, ID_CHK_SAFEGUARDS, cur.safeguards_on);
         set_control_text(hwnd, ID_EDIT_GAMEDIR, &cur.game_dir);
 
@@ -2036,6 +1990,7 @@ fn render_ui_from_state(hwnd: Hwnd, ui: &UiState) {
     set_visible(hwnd, ID_BTN_APPLY, is_dirty);
     set_visible(hwnd, ID_BTN_CANCEL, is_dirty);
     set_enabled(hwnd, ID_BTN_LAUNCH, !is_dirty);
+    set_enabled(hwnd, ID_BTN_BENCHMARK, !is_dirty);
 
     // Repaint tracked controls whenever dirty bits changed or on any state refresh.
     unsafe {
@@ -2312,18 +2267,19 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                     SS_NOPREFIX, 0, 16, 548, 850, 18, ID_LBL_STATUS, ui.font_regular,
                 );
 
-                // Bottom bar left: Benchmark Mode + Disable safeguards
-                make_child(
-                    hwnd, hinst, "BUTTON", "Benchmark Mode (4K Output Test)",
-                    WS_TABSTOP | BS_AUTOCHECKBOX, 0,
-                    16, 579, 238, 24, ID_CHK_4K_TEST, ui.font_bold,
-                );
+                // Bottom bar left: Safeguards + VIrage Benchmark button
                 make_child(
                     hwnd, hinst, "BUTTON", "Safeguards (VRAM/RAM protection)",
                     WS_TABSTOP | BS_AUTOCHECKBOX, 0,
-                    260, 579, 222, 24, ID_CHK_SAFEGUARDS, ui.font_regular,
+                    16, 579, 224, 24, ID_CHK_SAFEGUARDS, ui.font_regular,
+                );
+                make_child(
+                    hwnd, hinst, "BUTTON", "Benchmark (VIrage)",
+                    WS_TABSTOP | BS_PUSHBUTTON, 0,
+                    248, 574, 152, 34, ID_BTN_BENCHMARK, ui.font_regular,
                 );
 
+                let attr_y = if ui.hw.gpu.vendor.is_nvidia() { 638 } else { 614 };
                 if ui.hw.gpu.vendor.is_nvidia() {
                     make_child(
                         hwnd, hinst, "BUTTON", "Set NVIDIA 2 GB Heap",
@@ -2331,6 +2287,10 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                         16, 606, 184, 26, ID_BTN_NVHEAP, ui.font_bold,
                     );
                 }
+                make_child(
+                    hwnd, hinst, "STATIC", "Powered by VIrage (GPL-3.0-or-later) — https://github.com/VIrage-bench/VIrage",
+                    SS_NOPREFIX, 0, 16, attr_y, 850, 18, 0, ui.font_regular,
+                );
 
                 // Bottom bar right: Apply / Cancel (hidden when clean) + Launch Game + Close
                 let h_apply = make_child(
@@ -2483,24 +2443,6 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
             }
 
             match id {
-                ID_CHK_4K_TEST => {
-                    let checked = is_checked(hwnd, ID_CHK_4K_TEST);
-                    {
-                        let mut st = ui.state.lock().unwrap_or_else(|e| e.into_inner());
-                        if checked {
-                            if !st.current.benchmark_mode {
-                                st.pre_benchmark = Some(BenchmarkRestore::from_values(&st.current));
-                            }
-                            st.current.benchmark_mode = true;
-                        } else {
-                            st.current.benchmark_mode = false;
-                            if let Some(prev) = st.pre_benchmark.take() {
-                                prev.apply_to(&mut st.current);
-                            }
-                        }
-                    }
-                    render_ui_from_state(hwnd, ui);
-                }
                 ID_CHK_SAFEGUARDS => {
                     let checked = is_checked(hwnd, ID_CHK_SAFEGUARDS);
                     {
@@ -2541,7 +2483,6 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                             {
                                 let mut st = ui.state.lock().unwrap_or_else(|e| e.into_inner());
                                 st.committed = st.current.clone();
-                                st.pre_benchmark = None;
                                 st.status_override = Some(
                                     "Applied and saved to runner\\options.ini and settings.ini.".to_owned(),
                                 );
@@ -2567,7 +2508,6 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                     {
                         let mut st = ui.state.lock().unwrap_or_else(|e| e.into_inner());
                         st.current = st.committed.clone();
-                        st.pre_benchmark = None;
                         st.status_override = Some("Changes discarded.".to_owned());
                     }
                     render_ui_from_state(hwnd, ui);
@@ -2577,6 +2517,36 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
                             if !h.is_null() {
                                 InvalidateRect(h, null(), 1);
                             }
+                        }
+                    }
+                }
+                ID_BTN_BENCHMARK => {
+                    if ui.dirty_mask.load(Ordering::Relaxed) != 0 {
+                        return 0;
+                    }
+                    let launcher = ui.root.join("launch.exe");
+                    if !launcher.is_file() {
+                        let m = to_wide(&format!("launch.exe was not found at:\n{}", launcher.display()));
+                        let t = to_wide("MERLIN Game Setup");
+                        unsafe { MessageBoxW(hwnd, m.as_ptr(), t.as_ptr(), MB_OK | MB_ICONERROR); }
+                        return 0;
+                    }
+                    let m = to_wide("Powered by VIrage (GPL-3.0-or-later)\nhttps://github.com/VIrage-bench/VIrage\n\nRun the quick city_60s benchmark (~1.5 min)?\n(Click No to run the full virage-reference suite, ~25 min.)");
+                    let t = to_wide("MERLIN — Benchmark (VIrage)");
+                    let quick = unsafe { MessageBoxW(hwnd, m.as_ptr(), t.as_ptr(), 0x0000_0003 | 0x0000_0040) }; // MB_YESNOCANCEL | MB_ICONINFORMATION
+                    let arg = match quick {
+                        6 => "--benchmark",           // IDYES
+                        7 => "--benchmark-reference", // IDNO
+                        _ => return 0,                // IDCANCEL
+                    };
+                    match Command::new(&launcher).arg(arg).current_dir(&ui.root).spawn() {
+                        Ok(_) => unsafe {
+                            DestroyWindow(hwnd);
+                        },
+                        Err(e) => {
+                            let m = to_wide(&format!("Failed to start launch.exe: {e}"));
+                            let t = to_wide("MERLIN Game Setup Error");
+                            unsafe { MessageBoxW(hwnd, m.as_ptr(), t.as_ptr(), MB_OK | MB_ICONERROR); }
                         }
                     }
                 }
@@ -2635,7 +2605,7 @@ fn run_gui(hw: hw_detect::HardwareReport, root: PathBuf) -> i32 {
     unsafe {
         let _ = CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED);
         let base_w = 880;
-        let base_h = if hw.gpu.vendor.is_nvidia() { 640 } else { 616 };
+        let base_h = if hw.gpu.vendor.is_nvidia() { 664 } else { 640 };
         let mut wa = Rect::default();
         let (work_left, work_top, work_w, work_h) =
             if SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut wa).cast(), 0) != 0 {
@@ -2671,7 +2641,6 @@ fn run_gui(hw: hw_detect::HardwareReport, root: PathBuf) -> i32 {
                 committed: initial.clone(),
                 current: initial,
                 combo_items: HashMap::new(),
-                pre_benchmark: None,
                 status_override,
             }),
         });

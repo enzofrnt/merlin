@@ -6,10 +6,10 @@
       3. MERLIN-<Version>-SHA256SUMS.txt           (SHA-256 checksums for GitHub Releases)
 
 .DESCRIPTION
-    Stages launch.exe, benchmark.exe, GameSetup.exe, uninstall.exe and runner\bin\* (merlin.exe,
-    FSR, D3D12 Agility SDK, PresentMon, shader-replace, SDL3, VC runtime DLLs) from the install
+    Stages launch.exe, GameSetup.exe, uninstall.exe and runner\bin\* (merlin.exe,
+    FSR, D3D12 Agility SDK, shader-replace, SDL3, VC runtime DLLs) from the install
     folder, plus presets\*, runner\options.ini, runner\controls.ini, runner\bindings.ini,
-    runner\bench\* templates, README.md, CHANGELOG.md and LICENSE from the repo, and
+    README.md, CHANGELOG.md, CREDITS.md and LICENSE from the repo, and
     runner\BUILD.txt with its release/build/date lines stamped with -Version. Strictly excludes
     game files, user saves, logs, and local shader caches.
 
@@ -103,7 +103,6 @@ New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
 # 1. Top-level portable files & docs (note: no stub MERLIN-Setup.exe inside the portable ZIP)
 $topFiles = @(
     @{ Src = (Join-Path $InstallDir "launch.exe"); Dst = (Join-Path $StageDir "launch.exe") },
-    @{ Src = (Join-Path $InstallDir "benchmark.exe"); Dst = (Join-Path $StageDir "benchmark.exe") },
     @{ Src = (Join-Path $InstallDir "GameSetup.exe"); Dst = (Join-Path $StageDir "GameSetup.exe") },
     @{ Src = (Join-Path $InstallDir "uninstall.exe"); Dst = (Join-Path $StageDir "uninstall.exe") },
     @{ Src = (Join-Path $RepoDir "README.md"); Dst = (Join-Path $StageDir "README.md") },
@@ -122,6 +121,8 @@ foreach ($f in $topFiles) {
 $StageRunner = Join-Path $StageDir "runner"
 New-Item -ItemType Directory -Path $StageRunner -Force | Out-Null
 Copy-Item (Join-Path $RunnerDir "bin") (Join-Path $StageRunner "bin") -Recurse -Force
+$StageLegacyPm = Join-Path $StageRunner "bin\presentmon"
+if (Test-Path $StageLegacyPm) { Remove-Item $StageLegacyPm -Recurse -Force }
 Copy-Item (Join-Path $RepoDir "presets\options.ini") (Join-Path $StageRunner "options.ini") -Force
 Copy-Item (Join-Path $RepoDir "presets\controls.ini") (Join-Path $StageRunner "controls.ini") -Force
 Copy-Item (Join-Path $RepoDir "presets\bindings.ini") (Join-Path $StageRunner "bindings.ini") -Force
@@ -136,15 +137,10 @@ $buildLines = $buildLines | ForEach-Object {
 }
 [System.IO.File]::WriteAllLines((Join-Path $StageRunner "BUILD.txt"), [string[]]$buildLines, (New-Object System.Text.UTF8Encoding $false))
 
-# 3. Verified presets & automated benchmark scripts (keep golden saves OUT of portable ZIP)
+# 3. Verified presets (keep golden saves OUT of portable ZIP)
 Copy-Item (Join-Path $RepoDir "presets") (Join-Path $StageDir "presets") -Recurse -Force
 $StagePresetsGolden = Join-Path $StageDir "presets\golden"
 if (Test-Path $StagePresetsGolden) { Remove-Item $StagePresetsGolden -Recurse -Force }
-$StageBench = Join-Path $StageDir "runner\bench"
-New-Item -ItemType Directory -Path $StageBench -Force | Out-Null
-Copy-Item (Join-Path $RepoDir "presets\bench-fresh-boot.script") (Join-Path $StageBench "fresh-boot.script") -Force
-Copy-Item (Join-Path $RepoDir "presets\bench-golden-save.script") (Join-Path $StageBench "golden-save.script") -Force
-Copy-Item (Join-Path $RepoDir "presets\bench-suite-example.ini") (Join-Path $StageBench "suite-example.ini") -Force
 
 # Safety check: guarantee every [WaveSize(64)] shader override declares min-wave-lanes 64
 # in both the repo and staged runner\bin\shader-replace\ (prevents Wave32 GPU overexposure).
@@ -200,6 +196,8 @@ $SetupPayloadZip = $PortableZip
 $TempPayloadZip = $null
 try {
     if (Test-Path (Join-Path $GoldenSrc "default\7952987A\saves")) {
+        $StageBench = Join-Path $StageDir "runner\bench"
+        New-Item -ItemType Directory -Path $StageBench -Force | Out-Null
         $StageBenchGolden = Join-Path $StageBench "golden"
         Copy-Item $GoldenSrc $StageBenchGolden -Recurse -Force
         Get-ChildItem -Path $StageBenchGolden -Recurse -Filter "settings.xml" -ErrorAction SilentlyContinue | Remove-Item -Force

@@ -137,7 +137,6 @@ mod texlevels;
 mod texture;
 mod titleviews;
 pub mod planes;
-pub mod presentmon;
 mod stall;
 pub mod streamed;
 pub mod tablefill;
@@ -149,10 +148,10 @@ pub mod wcdemand;
 mod writers;
 
 pub use host::{
-    WindowMessageHandler, alt_enter, ask_borderless, borderless_status, clear_dred_stamp,
-    dispatch_presenter_message, is_amd, is_intel, is_nvidia, on_alt_enter, on_every_report,
-    on_failure, on_frame_thread, on_presenter_message, on_report, set_borderless,
-    set_dred_cache_dir,
+    AdapterStamp, WindowMessageHandler, adapter_stamp, alt_enter, ask_borderless,
+    borderless_status, clear_dred_stamp, dispatch_presenter_message, is_amd, is_intel, is_nvidia,
+    on_alt_enter, on_every_report, on_failure, on_frame_thread, on_presenter_message, on_report,
+    set_borderless, set_dred_cache_dir,
 };
 pub use output_mode::{set_default_present_cap, set_present_size};
 pub use hostmem::title_wc_heap;

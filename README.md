@@ -13,7 +13,7 @@
 - **VRAM/RAM safeguards & unbuffered SSD I/O:** live WDDM memory watchdog with hysteresis recovery and `FILE_FLAG_NO_BUFFERING` SSD streaming reads to keep OS RAM free during long sessions.
 - **Translucent obsidian-glass HUD:** 8 screen placements, live opacity slider, and streamlined `F10` settings menu.
 - **Self-contained install folder:** shaders, pipeline blobs, asset caches, NGX data, logs, and benchmark reports stay strictly inside `<InstallDir>\`.
-- **Automated benchmarking:** bundled PresentMon `2.6.0`, isolated golden saves, and shareable **4K report submission packs**.
+- **Automated benchmarking (VIrage):** standardized `port.json` manifest, `MERLIN_MODS_DIR` isolation, `metrics/merlin.jsonl` collector, `--port-info` / `--port-prepare` CLI flags, and optional launcher integration for the headless [VIrage](https://github.com/VIrage-bench/VIrage) runner (`GPL-3.0-or-later`).
 
 ---
 
@@ -50,24 +50,21 @@
 
 Valid `--preset` values: `auto`, `uma-auto`, `6gb`, `8gb`, `8gb-quality`, `12gb`, `16gb`, `4k`, `keep`.
 
-*Upgrading a portable install: overwrite `launch.exe`, `benchmark.exe`, `GameSetup.exe`, `uninstall.exe`, `presets\`, and `runner\bin\`; keep `runner\cache\`, `runner\data\`, `runner\bench\`, and `runner\options.ini`.*
+*Upgrading a portable install: overwrite `launch.exe`, `GameSetup.exe`, `uninstall.exe`, `presets\`, and `runner\bin\`; keep `runner\cache\`, `runner\data\`, `runner\virage\`, and `runner\options.ini`.*
 
 ```text
 <InstallDir>\
-├── launch.exe            # Launcher (reads runner\options.ini, manages restarts & logs)
-├── benchmark.exe         # Automated benchmark, PresentMon capture & 4K report submission pack
+├── launch.exe            # Launcher (reads runner\options.ini, manages restarts, logs & VIrage runs)
 ├── GameSetup.exe         # Hardware detector & multi-vendor options configurator
 ├── uninstall.exe         # Surgical uninstaller (never touches game\ or unrelated files)
 ├── presets\              # Lossless Xbox Series X & 6 GB entry preset templates
 └── runner\
-    ├── bin\              # merlin.exe, Agility SDK (D3D12\), fsr\, xess\, dittosr\, presentmon\, shader-replace\ (99 .dxil)
+    ├── bin\              # merlin.exe, Agility SDK (D3D12\), fsr\, xess\, dittosr\, shader-replace\ (99 .dxil)
     ├── cache\            # Shader cache, pipeline blobs, dstorage, images, and ngx\ (DLSS data)
     ├── data\             # Saves & in-game settings.ini
-    ├── logs\             # Per-run logs, latest play.log, runs.tsv, raw PresentMon CSVs
-    ├── bench\            # Automated bench scripts, suites, history.jsonl
-    │   ├── golden\       # Isolated golden saves for repeatable benchmark runs
-    │   ├── reports\      # Shareable benchmark reports, 4K report submission packs, CSVs & proof PNGs
-    │   └── suites\       # Custom A/B suite INI files
+    ├── logs\             # Per-run logs, latest play.log, runs.tsv
+    ├── virage\           # Optional unpacked VIrage headless bundle (v1.0.1+)
+    ├── benchmarks\       # Isolated VIrage benchmark runs, series & report.html
     ├── options.ini       # Runtime & overlay configuration
     ├── controls.ini      # Mouse, keyboard & right-stick bindings
     └── bindings.ini      # Custom key mappings
@@ -106,40 +103,14 @@ All **`>= 8 GB` discrete** and **`>= 24 GB` UMA** presets use **lossless Xbox Se
 
 ---
 
-## Automated benchmarking
+## Automated benchmarking (Powered by VIrage)
 
-Launch via **`benchmark.exe`**, **`launch.exe --benchmark`**, or the in-game **`F9`** menu:
+Benchmarking is **Powered by [VIrage](https://github.com/VIrage-bench/VIrage)** (`GPL-3.0-or-later`). MERLIN ships zero built-in benchmark route scripts; unpack a VIrage headless release (`virage-v<version>-headless-win-x64.zip`, `v1.0.1+`) into `runner\virage\`, then launch via **Benchmark (VIrage)** in `GameSetup.exe`, **`launch.exe --benchmark`** (quick `city_60s`), **`launch.exe --benchmark-reference`** (`virage-reference`), or the in-game **`F9`** menu.
 
-- **Isolated golden saves:** executes inside `runner\bench\active_data\` and never modifies your real saves.
-- **Cold-cache aware:** automatically runs a one-time warmup pass on fresh installs (`--compile-timeout 3600s`, excluded from reports) before the clean warm measured run.
-- **Bundled PresentMon `2.6.0`:** automatically writes a shareable **4K report submission pack** (summary markdown, trimmed PresentMon CSV, and HUD proof PNG) to `runner\bench\reports\`.
-
-```powershell
-.\benchmark.exe                          # 5-minute (300 s) looped world benchmark (4K default on >=8 GB GPUs)
-.\benchmark.exe --full                   # Force full 5-minute (300 s) looped world route
-.\benchmark.exe --current-res            # Benchmark your currently saved GameSetup resolution
-.\benchmark.exe --4k                     # 4K Output Test (3840x2160 Quality, Series X, WDDM memory safeguards ON)
-.\benchmark.exe --save-golden default    # Snapshot your latest save into runner\bench\golden\default\
-.\benchmark.exe --fresh-boot             # Force a fresh boot without saves
-.\benchmark.exe --history                # View benchmark history ledger
-.\benchmark.exe --compare-latest         # Compare the latest two runs side by side
-```
-
-<details>
-<summary>Creating a golden save & report pack contents</summary>
-
-1. Run **`launch.exe`**, complete first-time setup, and load into your target scene.
-2. Create a manual save via **Pause Menu → Game** and exit cleanly.
-3. Run **`.\benchmark.exe --save-golden default`** (saves-only copy; excludes `settings.xml` and `settings.ini`).
-
-| Artifact | Location | Contents |
-| :-- | :--- | :--- |
-| **Summary report** | `runner\bench\reports\bench-run<NNN>.md` | FPS, p99, jitter, CPU prep, GPU gfx/cmp breakdown |
-| **4K report submission pack** | `runner\bench\reports\` | Markdown summary with hardware, driver, settings & artifact list |
-| **Trimmed PresentMon CSV & proof PNG** | `runner\bench\reports\` | Benchmark-window PresentMon v2 CSV + mid-run Full Perf HUD PNG |
-| **Full raw logs & telemetry** | `runner\logs\` | Complete per-run logs, raw PresentMon CSV & frame CSV |
-
-</details>
+`merlin.exe` also exposes the standardized benchmark harness contract directly:
+- **Isolated mods:** `MERLIN_MODS_DIR=<dir>` loads `.dll`/`.asi` exclusively from `<dir>` (user mods are skipped).
+- **Manifest & metrics:** writes `port.json` (`schema_version: 1`, effective settings, version, commit) when `BENCHMARK_PORT_MANIFEST` or `BENCHMARK_METRICS_DIR` is set, and streams `metrics/merlin.jsonl` (`render.pipelines_compiled`, `render.pending_pipelines`, `render.dropped_draws`) with overflow-safe QPC timestamps.
+- **CLI probes:** `merlin.exe --port-info` (single-line JSON on `stdout`, exits `0` without starting the game) and `merlin.exe --port-prepare` (headless shader & pipeline cache warmup with JSON progress every 5 s; resumable).
 
 ---
 
@@ -148,7 +119,7 @@ Launch via **`benchmark.exe`**, **`launch.exe --benchmark`**, or the in-game **`
 | Key | Action |
 | :-- | :-- |
 | **`F8`** | Cycle translucent obsidian-glass **Performance HUD** (`Full` → `Mini` → `Off`) |
-| **`F9`** | Run menu (HUD placement, marker, PresentMon CSV, queue/ACE/fence controls, Restart & Benchmark) |
+| **`F9`** | Run menu (HUD placement, marker, queue/ACE/fence controls, Restart & VIrage Benchmark) |
 | **`F10`** | 2-tab **Settings** menu (`Picture` with live HUD Position & Opacity, `Controls` with live rebinding) |
 | **`F6`** | Capture / release 1:1 mouse camera (`[` / `]` adjust sensitivity) |
 | **`F7`** | Toggle first-person view |
@@ -156,7 +127,7 @@ Launch via **`benchmark.exe`**, **`launch.exe --benchmark`**, or the in-game **`
 <details>
 <summary>Key runtime settings & stability notes</summary>
 
-**Launcher flags:** `.\launch.exe` (normal start), `.\launch.exe --profile` (pass telemetry), `.\launch.exe --benchmark`.
+**Launcher flags:** `.\launch.exe` (normal start), `.\launch.exe --profile` (pass telemetry), `.\launch.exe --benchmark` (VIrage quick), `.\launch.exe --benchmark-reference` (VIrage reference).
 
 | Setting | File / Menu | Default | Description |
 | :--- | :--- | :---: | :--- |
@@ -198,7 +169,6 @@ Copy-Item target\shader-replace\* ..\installed\runner\bin\shader-replace\ -Force
 $flags = "--edition","2024","-C","opt-level=3","-C","target-cpu=x86-64-v3","-C","strip=symbols","-C","link-arg=/DEBUG:NONE","-D","warnings"
 New-Item -ItemType Directory -Path target\installer -Force | Out-Null
 rustc @flags launcher\main.rs    -o ..\installed\launch.exe
-rustc @flags benchmark\main.rs   -o ..\installed\benchmark.exe
 rustc @flags gamesetup\main.rs   -o ..\installed\GameSetup.exe
 rustc @flags uninstaller\main.rs -o ..\installed\uninstall.exe
 rustc @flags installer\main.rs   -o target\installer\MERLIN-Setup.exe

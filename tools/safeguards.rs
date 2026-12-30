@@ -5,7 +5,6 @@
 //! - `merlin-gpu` / `merlin.exe` (startup clamp + live watchdog + F10 menu)
 //! - `launch.exe` (portable/source first-run auto-config + launch clamp)
 //! - `GameSetup.exe` & `MERLIN-Setup.exe` (interactive 3-dropdown preset UI)
-//! - `benchmark.exe` (`--4k` / `4K Output Test` profile)
 
 #![allow(dead_code)]
 

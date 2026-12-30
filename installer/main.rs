@@ -994,7 +994,7 @@ fn perform_install(cfg: &InstallConfig) -> Result<String, String> {
         copy_file_safe(&src_launcher, &cfg.install_dir.join("launch.exe"), cfg.dry_run)?;
         log.push(format!("Installed launch.exe -> {}", cfg.install_dir.join("launch.exe").display()));
     }
-    for helper_exe in ["benchmark.exe", "GameSetup.exe", "uninstall.exe"] {
+    for helper_exe in ["GameSetup.exe", "uninstall.exe"] {
         if let Some(src_helper) = resolve_source_file(&effective_source, helper_exe) {
             let dst_helper = cfg.install_dir.join(helper_exe);
             copy_file_safe(&src_helper, &dst_helper, cfg.dry_run)?;
@@ -1002,24 +1002,13 @@ fn perform_install(cfg: &InstallConfig) -> Result<String, String> {
         }
     }
 
-    // Seed default benchmark script/suite templates without overwriting user reports or golden saves.
-    for (src_rel, dst_rel) in [
-        ("runner\\bench\\fresh-boot.script", "fresh-boot.script"),
-        ("runner\\bench\\golden-save.script", "golden-save.script"),
-        ("runner\\bench\\suite-example.ini", "suite-example.ini"),
-        ("presets\\bench-fresh-boot.script", "fresh-boot.script"),
-        ("presets\\bench-golden-save.script", "golden-save.script"),
-        ("presets\\bench-suite-example.ini", "suite-example.ini"),
-    ] {
-        let dst_p = dst_bench.join(dst_rel);
-        let is_legacy_50s = matches!(dst_rel, "fresh-boot.script" | "golden-save.script")
-            && dst_p.is_file()
-            && fs::read_to_string(&dst_p).is_ok_and(|s| s.contains("w55.0s mark BENCH_END"));
-        if (!dst_p.is_file() || is_legacy_50s)
-            && let Some(src_p) = resolve_source_file(&effective_source, src_rel)
-        {
-            copy_file_safe(&src_p, &dst_p, cfg.dry_run)?;
-        }
+    // Optional VIrage headless package (`runner\virage\`) if bundled in payload.
+    let src_virage = effective_source.join("runner").join("virage");
+    if src_virage.is_dir() {
+        let dst_virage = dst_runner.join("virage");
+        let mut virage_files = 0usize;
+        copy_dir_recursive(&src_virage, &dst_virage, cfg.dry_run, &mut virage_files)?;
+        log.push(format!("Installed VIrage bundle ({virage_files} files) -> {}", dst_virage.display()));
     }
 
     // Seed default golden benchmark snapshot if not already present (never overwrite user saves).

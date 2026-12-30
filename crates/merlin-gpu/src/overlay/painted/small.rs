@@ -51,9 +51,6 @@ pub(super) fn paint(s: &Snapshot, height: u32) -> Canvas {
             parts.push((format!("{l1_gb:.1}G"), 600, O_CYAN));
         }
     }
-    if s.pm_recording {
-        parts.push(("PM-REC".into(), 600, O_CYAN));
-    }
     let size = 18.0;
     let pad = 14.0;
     let gaps: Vec<f32> = parts

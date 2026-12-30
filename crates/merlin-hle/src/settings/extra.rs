@@ -629,7 +629,6 @@ pub(super) fn restart() -> bool {
         println!("settings       menu: requesting launcher restart");
         let _ = std::io::stdout().flush();
         let _ = std::io::stderr().flush();
-        merlin_gpu::presentmon::shutdown();
         crate::modules::gameinput::shutdown();
         std::process::exit(merlin_gpu::run_info::EXIT_RELAUNCH);
     }

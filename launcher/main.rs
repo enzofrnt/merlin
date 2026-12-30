@@ -132,12 +132,512 @@ const MB_OK: u32 = 0x0000_0000;
 const MB_YESNO: u32 = 0x0000_0004;
 const MB_ICONERROR: u32 = 0x0000_0010;
 const MB_ICONWARNING: u32 = 0x0000_0030;
+const MB_ICONINFORMATION: u32 = 0x0000_0040;
 const MB_DEFBUTTON1: u32 = 0x0000_0000;
 const IDYES: i32 = 6;
+const SW_SHOWNORMAL: i32 = 1;
 
 #[link(name = "user32")]
 unsafe extern "system" {
     fn MessageBoxW(hwnd: *mut core::ffi::c_void, text: *const u16, caption: *const u16, flags: u32) -> i32;
+}
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn ShellExecuteW(
+        hwnd: *mut core::ffi::c_void,
+        op: *const u16,
+        file: *const u16,
+        params: *const u16,
+        dir: *const u16,
+        show: i32,
+    ) -> isize;
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct SystemTime {
+    year: u16,
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    milliseconds: u16,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetSystemTime(st: *mut SystemTime);
+}
+
+fn utc_stamp() -> String {
+    let mut st = SystemTime::default();
+    // SAFETY: valid stack struct filled by GetSystemTime.
+    unsafe { GetSystemTime(&mut st) };
+    format!(
+        "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
+        st.year, st.month, st.day, st.hour, st.minute, st.second
+    )
+}
+
+fn show_info(title: &str, message: &str) {
+    let mut t: Vec<u16> = std::ffi::OsStr::new(title).encode_wide().collect();
+    t.push(0);
+    let mut m: Vec<u16> = std::ffi::OsStr::new(message).encode_wide().collect();
+    m.push(0);
+    // SAFETY: null-terminated UTF-16 buffers valid for the duration of the call.
+    unsafe {
+        MessageBoxW(core::ptr::null_mut(), m.as_ptr(), t.as_ptr(), MB_OK | MB_ICONINFORMATION);
+    }
+}
+
+fn open_file_shell(path: &Path) {
+    let mut op: Vec<u16> = std::ffi::OsStr::new("open").encode_wide().collect();
+    op.push(0);
+    let mut file: Vec<u16> = path.as_os_str().encode_wide().collect();
+    file.push(0);
+    // SAFETY: null-terminated UTF-16 buffers valid for the duration of the call.
+    unsafe {
+        let _ = ShellExecuteW(
+            core::ptr::null_mut(),
+            op.as_ptr(),
+            file.as_ptr(),
+            core::ptr::null(),
+            core::ptr::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("create {}: {e}", dst.display()))?;
+    for entry in fs::read_dir(src).map_err(|e| format!("read {}: {e}", src.display()))?.flatten() {
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else if from.is_file() {
+            fs::copy(&from, &to).map_err(|e| format!("copy {} -> {}: {e}", from.display(), to.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn extract_json_str(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let pos = text.find(&needle)?;
+    let rest = text[pos + needle.len()..].trim_start().strip_prefix(':')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(rest[..end].to_owned())
+}
+
+fn apply_options_env(
+    cmd: &mut Command,
+    opts: &HashMap<String, String>,
+    hw: &hw_detect::HardwareReport,
+    caps: &safeguards::HardwareCaps,
+    runner_dir: &Path,
+    bin_dir: &Path,
+    safeguards_on: bool,
+    four_k_test: bool,
+    profile: bool,
+) {
+    cmd.env("MERLIN_SAFEGUARDS", if safeguards_on { "on" } else { "off" });
+    if four_k_test {
+        cmd.env("MERLIN_4K_OUTPUT_TEST", "1");
+    }
+    cmd.env("MERLIN_CACHE_DIR", runner_dir.join("cache"));
+    cmd.env("MERLIN_DATA_DIR", runner_dir.join("data"));
+    cmd.env("MERLIN_CONTROLS_INI", runner_dir.join("controls.ini"));
+    cmd.env("MERLIN_OPTIONS_INI", runner_dir.join("options.ini"));
+    cmd.env("MERLIN_FSR_PATH", bin_dir.join("fsr"));
+    let xess_dir = bin_dir.join("xess");
+    if xess_dir.is_dir() {
+        cmd.env("MERLIN_XESS_PATH", xess_dir);
+    }
+    let dittosr_dir = bin_dir.join("dittosr");
+    if dittosr_dir.is_dir() {
+        cmd.env("MERLIN_DITTOSR_PATH", dittosr_dir);
+    }
+    cmd.env("MERLIN_DISPLAY_MODE", "borderless");
+    cmd.env("MERLIN_BORDERLESS_EXACT", "1");
+    cmd.env("MERLIN_PACK_COPIES", "1");
+    cmd.env("MERLIN_DESCRIPTOR_STRIPES", "1");
+    cmd.env("MERLIN_COPY_MEMO", "1");
+    cmd.env("MERLIN_TEXTURE_AT_CACHE", "1");
+    match opt(opts, "alias_share", "default") {
+        "on" | "1" | "true" => { cmd.env("MERLIN_ALIAS_SHARE", "1"); }
+        "off" | "0" | "false" => { cmd.env("MERLIN_ALIAS_SHARE", "0"); }
+        _ => {}
+    }
+    match opt(opts, "uma_mode", "default") {
+        "on" | "1" | "true" | "auto" => { cmd.env("MERLIN_UMA_MODE", "1"); }
+        "off" | "0" | "false" => { cmd.env("MERLIN_UMA_MODE", "0"); }
+        _ => {}
+    }
+    match opt(opts, "purge_dxil", "default") {
+        "on" | "1" | "true" => { cmd.env("MERLIN_PURGE_DXIL", "1"); }
+        "off" | "0" | "false" => { cmd.env("MERLIN_PURGE_DXIL", "0"); }
+        _ => {}
+    }
+    match opt(opts, "large_pages", "default") {
+        "on" | "1" | "true" => { cmd.env("MIMALLOC_ALLOW_LARGE_OS_PAGES", "1"); }
+        "off" | "0" | "false" => {}
+        _ => {
+            if caps.os_ram_mb >= 28 * 1024 {
+                cmd.env("MIMALLOC_ALLOW_LARGE_OS_PAGES", "1");
+            }
+        }
+    }
+    let tex_filter = opt(opts, "texture_filtering", "default");
+    if matches!(tex_filter, "16x" | "16x-sharp") {
+        cmd.env("MERLIN_TEXTURE_FILTERING", tex_filter);
+    }
+    cmd.env("MERLIN_MOUSE_CAMERA", "direct");
+    cmd.env("MERLIN_KEYBOARD_DRIVING", "1");
+    cmd.env("MERLIN_VEHICLE_AUTO_CENTER", "0");
+    if opt(opts, "shader_replace", "on") == "off" {
+        let none_dir = bin_dir.join("shader-replace-none");
+        let _ = fs::create_dir_all(&none_dir);
+        cmd.env("MERLIN_SHADER_REPLACE", none_dir);
+    } else {
+        let sr_dir = bin_dir.join("shader-replace");
+        if sr_dir.is_dir() {
+            cmd.env("MERLIN_SHADER_REPLACE", sr_dir);
+        }
+    }
+    if profile {
+        cmd.env("MERLIN_CARD_TIMES", "1");
+    }
+    let set_if_not_default = |cmd: &mut Command, key: &str, env_name: &str, default: &str| {
+        let v = opt(opts, key, default);
+        if v != "default" {
+            cmd.env(env_name, v);
+        }
+    };
+    set_if_not_default(cmd, "frame_rate", "MERLIN_FRAME_RATE", "default");
+    set_if_not_default(cmd, "wave_lanes", "MERLIN_HOST_MAX_WAVE", "default");
+    set_if_not_default(cmd, "fsr_version", "MERLIN_FSR_VERSION", hw.default_fsr_version());
+    set_if_not_default(cmd, "fsr_fg_version", "MERLIN_FSR_FG_VERSION", hw.default_fsr_fg_version());
+    set_if_not_default(cmd, "xess_fg", "MERLIN_XESS_FG", "off");
+    set_if_not_default(cmd, "kept_mips_mb", "MERLIN_KEPT_MIPS_MB", "default");
+    set_if_not_default(cmd, "ram_budget", "MERLIN_RAM_BUDGET_MB", "default");
+    set_if_not_default(cmd, "drawn_cap", "MERLIN_DRAWN_CAP", "default");
+    set_if_not_default(cmd, "compile_threads", "MERLIN_PRELOAD_THREADS", "default");
+    set_if_not_default(cmd, "heap_nonuniform", "MERLIN_HEAP_NONUNIFORM", "default");
+    set_if_not_default(cmd, "amd_leave_out", "MERLIN_AMD_LEAVE_OUT", "default");
+    set_if_not_default(cmd, "amd_fast_lower", "MERLIN_AMD_FAST_LOWER", "default");
+    set_if_not_default(cmd, "amd_fast_fp", "MERLIN_AMD_FAST_FP", "default");
+    set_if_not_default(cmd, "panel_corner", "MERLIN_PANEL_CORNER", "default");
+    set_if_not_default(cmd, "panel_opacity", "MERLIN_PANEL_OPACITY", "default");
+    set_if_not_default(cmd, "audio_gain", "MERLIN_DSP_GAIN", "default");
+    set_if_not_default(cmd, "shader_save", "MERLIN_SHADER_SAVE", "default");
+    set_if_not_default(cmd, "shader_save_only", "MERLIN_SHADER_SAVE_ONLY", "default");
+    set_if_not_default(cmd, "recording_threads", "MERLIN_SUBRENDER_WORKERS", "default");
+    match opt(opts, "ace_compute", "default") {
+        "off" | "0" => { cmd.env("MERLIN_OPT_ACE_COMPUTE", "0"); }
+        "on" | "1" => { cmd.env("MERLIN_OPT_ACE_COMPUTE", "1"); }
+        _ => {}
+    }
+    match opt(opts, "fence_wait", "default") {
+        "off" | "0" => { cmd.env("MERLIN_OPT_FENCE_WAIT", "0"); }
+        "on" | "1" => { cmd.env("MERLIN_OPT_FENCE_WAIT", "1"); }
+        _ => {}
+    }
+    match opt(opts, "gpu_pacer", "default") {
+        "off" | "0" => { cmd.env("MERLIN_OPT_GPU_PACER", "0"); }
+        "on" | "1" => { cmd.env("MERLIN_OPT_GPU_PACER", "1"); }
+        _ => {}
+    }
+    let late_most = opt(opts, "late_most", "default");
+    if late_most != "default" && late_most.parse::<usize>().is_ok_and(|n| n >= 64) {
+        cmd.env("MERLIN_LATE_MOST", late_most);
+    }
+    match opt(opts, "pace_present", "default") {
+        "off" | "0" => { cmd.env("MERLIN_OPT_PACE_PRESENT", "0"); }
+        "on" | "1" => { cmd.env("MERLIN_OPT_PACE_PRESENT", "1"); }
+        _ => {}
+    }
+    match opt(opts, "tlas_fast_build", "off") {
+        "off" | "0" => { cmd.env("MERLIN_OPT_TLAS_FAST_BUILD", "0"); }
+        "on" | "1" => { cmd.env("MERLIN_OPT_TLAS_FAST_BUILD", "1"); }
+        _ => {}
+    }
+    match opt(opts, "controls", "default") {
+        "mnk" => { cmd.env("MERLIN_CONTROLS", "mnk"); }
+        "pad" => { cmd.env("MERLIN_CONTROLS", "pad"); }
+        "auto" => { cmd.env("MERLIN_CONTROLS", "auto"); }
+        _ => {}
+    }
+    match opt(opts, "mouse_camera", "default") {
+        "stick" => { cmd.env("MERLIN_MOUSE_CAMERA", "stick"); }
+        "direct" => { cmd.env("MERLIN_MOUSE_CAMERA", "direct"); }
+        _ => {}
+    }
+    match opt(opts, "keyboard_driving", "default") {
+        "off" | "0" => { cmd.env("MERLIN_KEYBOARD_DRIVING", "0"); }
+        "on" | "1" => { cmd.env("MERLIN_KEYBOARD_DRIVING", "1"); }
+        _ => {}
+    }
+    match opt(opts, "vehicle_auto_center", "default") {
+        "on" | "1" => { cmd.env("MERLIN_VEHICLE_AUTO_CENTER", "1"); }
+        "off" | "0" => { cmd.env("MERLIN_VEHICLE_AUTO_CENTER", "0"); }
+        _ => {}
+    }
+    if opt(opts, "uma_zerocopy", "off") == "on" {
+        cmd.env("MERLIN_UMA_ZEROCOPY", "1");
+    }
+    if opt(opts, "gpu_debug", "off") == "on" {
+        cmd.env("MERLIN_D3D12_DRED", "1");
+    }
+    let pipeline_wait = opt(opts, "pipeline_wait", "4");
+    if pipeline_wait != "full" {
+        cmd.env("MERLIN_PIPELINE_WAIT_MS", pipeline_wait);
+    }
+    let cpu_cores = opt(opts, "cpu_cores", "fast");
+    if cpu_cores != "fast" {
+        cmd.env("MERLIN_CORES", cpu_cores);
+    }
+    let leave_out = opt(opts, "leave_out", "none");
+    if leave_out != "none" {
+        cmd.env("MERLIN_LEAVE_OUT", leave_out);
+    }
+    if opt(opts, "fg_hudless", "on") == "off" {
+        cmd.env("MERLIN_FG_HUDLESS", "0");
+    }
+    if opt(opts, "mesh_counts", "default") == "exact" {
+        cmd.env("MERLIN_MESH_COUNTS", "exact");
+    }
+    match opt(opts, "no_live_quads", "default") {
+        "off" => { cmd.env("MERLIN_NO_LIVE_QUADS", "0"); }
+        "default" => {}
+        other => { cmd.env("MERLIN_NO_LIVE_QUADS", other); }
+    }
+    if opt(opts, "defer_discards", "off") == "on" {
+        cmd.env("MERLIN_DEFER_DISCARDS", "1");
+    }
+    if opt(opts, "pipeline_hold", "all") == "drawn" {
+        cmd.env("MERLIN_PIPELINE_HOLD", "drawn");
+    }
+    if opt(opts, "fg_proxy", "off") == "on" {
+        cmd.env("MERLIN_FSR_FG_PROXY", "1");
+    }
+    if opt(opts, "game_taa", "auto") == "keep" {
+        cmd.env("MERLIN_KEEP_GAME_TAA", "1");
+    }
+    if opt(opts, "bindings_only", "off") == "on" {
+        cmd.env("MERLIN_BINDINGS_ONLY", "1");
+    }
+    let prompts = opt(opts, "prompts", "auto");
+    if prompts != "auto" {
+        cmd.env("MERLIN_PROMPTS", prompts);
+    }
+    match opt(opts, "heap_first_lane", "default") {
+        "on" => { cmd.env("MERLIN_HEAP_FIRST_LANE", "1"); }
+        "off" => { cmd.env("MERLIN_HEAP_FIRST_LANE", "0"); }
+        _ => {}
+    }
+    if opt(opts, "audio_reverb", "on") == "off" {
+        cmd.env("MERLIN_DSP_CONVOLVE", "0");
+    }
+    if opt(opts, "byte_views", "default") == "off" {
+        cmd.env("MERLIN_BYTE_VIEWS", "0");
+    }
+}
+
+fn run_virage_benchmark(
+    runner_dir: &Path,
+    merlin_exe: &Path,
+    game_exe: &Path,
+    reference_track: bool,
+    cli_console: Option<bool>,
+) -> Result<(i32, String), String> {
+    let virage_dir = runner_dir.join("virage");
+    let src_mods = virage_dir.join("mods");
+    let dll_src = ["VIrage.asi", "VIrage.dll"]
+        .iter()
+        .map(|n| src_mods.join(n))
+        .find(|p| p.is_file());
+    let ini_src = src_mods.join("VIrage.ini");
+    let routes_src = src_mods.join("routes");
+    let tracks_src = src_mods.join("tracks");
+    let app_exe = virage_dir.join("VIrage-App.exe");
+    let missing = dll_src.is_none()
+        || !ini_src.is_file()
+        || !routes_src.is_dir()
+        || !tracks_src.is_dir()
+        || !app_exe.is_file();
+    if missing {
+        show_info(
+            "MERLIN — VIrage Benchmark Not Installed",
+            &format!(
+                "Powered by VIrage (GPL-3.0-or-later)\nhttps://github.com/VIrage-bench/VIrage\n\nTo run benchmarks from MERLIN, download a VIrage headless release (virage-v1.0.1-headless-win-x64.zip or newer) and extract it into:\n  {}\n\nExpected files:\n  mods\\VIrage.asi (or VIrage.dll), mods\\VIrage.ini, mods\\routes\\, mods\\tracks\\, and VIrage-App.exe.",
+                virage_dir.display()
+            ),
+        );
+        return Ok((0, String::new()));
+    }
+    let dll_src = dll_src.unwrap();
+    let track_rel = if reference_track {
+        "tracks/virage-reference.toml"
+    } else {
+        "routes/city_60s.flight"
+    };
+    let run_dir = runner_dir.join("benchmarks").join(utc_stamp());
+    let iso_mods = run_dir.join("mods");
+    let series_dir = run_dir.join("series");
+    let metrics_dir = series_dir.join("metrics");
+    fs::create_dir_all(&iso_mods).map_err(|e| format!("Failed to create {}: {e}", iso_mods.display()))?;
+    fs::create_dir_all(&metrics_dir).map_err(|e| format!("Failed to create {}: {e}", metrics_dir.display()))?;
+
+    // Isolated mod directory: VIrage DLL + INI + routes + tracks only.
+    fs::copy(&dll_src, iso_mods.join("VIrage.dll"))
+        .map_err(|e| format!("Failed to stage VIrage DLL: {e}"))?;
+    fs::copy(&ini_src, iso_mods.join("VIrage.ini"))
+        .map_err(|e| format!("Failed to stage VIrage.ini: {e}"))?;
+    copy_dir_recursive(&routes_src, &iso_mods.join("routes"))?;
+    copy_dir_recursive(&tracks_src, &iso_mods.join("tracks"))?;
+
+    let mut cmd = Command::new(merlin_exe);
+    cmd.current_dir(runner_dir);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    for (k, _) in env::vars() {
+        if k.to_ascii_uppercase().starts_with("MERLIN_") {
+            cmd.env_remove(k);
+        }
+    }
+    let hw = hw_detect::detect_hardware();
+    let caps = caps_from_hw(&hw);
+    let opts = parse_options(&runner_dir.join("options.ini"));
+    let safeguards_on = matches!(opt(&opts, "safeguards", "off"), "1" | "on" | "true" | "enabled");
+    let four_k_test = matches!(opt(&opts, "four_k_output_test", "off"), "1" | "on" | "true");
+    let profile = matches!(opt(&opts, "profile", "off"), "on" | "1" | "true");
+    let card_budget_mb = opt(&opts, "card_budget", "default")
+        .parse::<u64>()
+        .ok()
+        .filter(|&mb| mb > 0);
+    let stream_budget_mb = opt(&opts, "stream_budget", "default")
+        .parse::<u64>()
+        .ok()
+        .filter(|&mb| mb > 0);
+    let series_s = match cli_console {
+        Some(v) => v,
+        None => match opt(&opts, "console", "default") {
+            "series-s" | "seriess" | "s" => true,
+            "series-x" | "seriesx" | "x" => false,
+            _ => card_budget_mb.is_some_and(|mb| mb <= 6_500) || hw.prefer_series_s(),
+        },
+    };
+    let clamp = safeguards::clamp_runtime_request(
+        &caps,
+        safeguards_on,
+        four_k_test,
+        safeguards::RuntimeRequest {
+            console_series_s: series_s,
+            resolution: None,
+            card_budget_mb,
+            stream_budget_mb,
+            kept_mips_mb: None,
+        },
+    );
+    let bin_dir = runner_dir.join("bin");
+    apply_options_env(
+        &mut cmd,
+        &opts,
+        &hw,
+        &caps,
+        runner_dir,
+        &bin_dir,
+        safeguards_on,
+        four_k_test,
+        profile,
+    );
+    cmd.env("MERLIN_MODS_DIR", &iso_mods);
+    // VIrage v1.0.1 launcher contract env vars.
+    cmd.env("VIRAGE_AUTO", "1");
+    cmd.env("VIRAGE_EXIT", "1");
+    cmd.env("VIRAGE_ROUTE", track_rel);
+    cmd.env("VIRAGE_SERIES_DIR", &series_dir);
+    cmd.env("BENCHMARK_RUN_DIR", &run_dir);
+    cmd.env("BENCHMARK_METRICS_DIR", &metrics_dir);
+    cmd.env("BENCHMARK_PORT_MANIFEST", series_dir.join("port.json"));
+
+    cmd.arg("run").arg(game_exe).arg("--execute");
+    if clamp.console_series_s {
+        cmd.arg("--console").arg("series-s");
+    }
+    if let Some(sb) = clamp.stream_budget_mb {
+        cmd.arg("--stream-budget").arg(sb.to_string());
+    }
+    if let Some(cb) = clamp.card_budget_mb {
+        cmd.arg("--card-budget").arg(cb.to_string());
+    }
+    cmd.arg("--").arg("-skipToIIS");
+
+    let status = cmd
+        .status()
+        .map_err(|e| format!("Failed to start {}: {e}", merlin_exe.display()))?;
+    let code = status.code().unwrap_or(1);
+
+    let mut failures = Vec::new();
+    if !run_dir.join("virage-loaded.txt").is_file() {
+        failures.push("VIrage DLL did not load (virage-loaded.txt missing).".to_owned());
+    }
+    match code {
+        0 => {}
+        21 => failures.push("VIrage exit 21 (run_invalid): a measured run was rejected or not written.".to_owned()),
+        22 => failures.push("VIrage exit 22 (setup_failed): check mods\\VIrage\\VIrage.log.".to_owned()),
+        other => failures.push(format!("Unexpected game exit code {other}.")),
+    }
+
+    // Verify run documents and track_sha256 before presenting report.html.
+    if failures.is_empty() {
+        let verify_ok = Command::new(&app_exe)
+            .arg("verify")
+            .arg(&series_dir)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !verify_ok {
+            failures.push("VIrage-App verify rejected one or more run documents.".to_owned());
+        } else if let Ok(out) = Command::new(&app_exe)
+            .arg("resolve-track")
+            .arg(iso_mods.join(track_rel.replace('/', "\\")))
+            .arg("--json")
+            .output()
+            && out.status.success()
+            && let Some(expected_sha) = extract_json_str(&String::from_utf8_lossy(&out.stdout), "track_sha256")
+            && let Ok(rd) = fs::read_dir(&series_dir)
+        {
+            for ent in rd.flatten() {
+                let p = ent.path();
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if name.starts_with("run_")
+                    && name.ends_with(".json")
+                    && let Ok(doc) = fs::read_to_string(&p)
+                    && !doc.contains(&expected_sha)
+                {
+                    failures.push(format!("track_sha256 mismatch in {name} (expected {expected_sha})."));
+                }
+            }
+        }
+    }
+
+    let report = series_dir.join("report.html");
+    if failures.is_empty() && report.is_file() {
+        open_file_shell(&report);
+        Ok((0, String::new()))
+    } else if failures.is_empty() {
+        Err(format!("VIrage finished with exit 0, but report.html was not found in {}", series_dir.display()))
+    } else {
+        Err(format!(
+            "VIrage benchmark failed (Powered by VIrage — GPL-3.0-or-later):\n\n{}\n\nRun folder: {}",
+            failures.join("\n"),
+            run_dir.display()
+        ))
+    }
 }
 
 fn show_error(title: &str, message: &str) {
@@ -343,6 +843,7 @@ fn run() -> Result<(i32, String), String> {
     let mut cli_profile: Option<bool> = None;
     let mut intro = false;
     let mut cli_benchmark = false;
+    let mut cli_benchmark_ref = false;
     for arg in env::args().skip(1) {
         match arg.to_ascii_lowercase().as_str() {
             "--series-s" | "-seriess" | "-s" => cli_console = Some(true),
@@ -351,6 +852,10 @@ fn run() -> Result<(i32, String), String> {
             "--no-profile" | "-no-profile" => cli_profile = Some(false),
             "--intro" | "-intro" | "-i" => intro = true,
             "--benchmark" | "-benchmark" | "-b" => cli_benchmark = true,
+            "--benchmark-reference" | "--benchmark-ref" => {
+                cli_benchmark = true;
+                cli_benchmark_ref = true;
+            }
             _ => {}
         }
     }
@@ -360,25 +865,16 @@ fn run() -> Result<(i32, String), String> {
         .parent()
         .ok_or_else(|| "Failed to resolve workspace root directory".to_owned())?;
 
-    if cli_benchmark {
-        let bench_exe = root.join("benchmark.exe");
-        if !bench_exe.is_file() {
-            return Err(format!("benchmark.exe not found:\n{}", bench_exe.display()));
-        }
-        Command::new(&bench_exe)
-            .arg("--single")
-            .arg("--from-launcher")
-            .spawn()
-            .map_err(|e| format!("Failed to start {}:\n{e}", bench_exe.display()))?;
-        return Ok((0, String::new()));
-    }
-
     let runner_dir = root.join("runner");
     let game_exe = resolve_game_exe(root, &runner_dir)?;
     let bin_dir = runner_dir.join("bin");
     let merlin_exe = bin_dir.join("merlin.exe");
     if !merlin_exe.is_file() {
         return Err(format!("MERLIN runtime binary not found:\n{}", merlin_exe.display()));
+    }
+
+    if cli_benchmark {
+        return run_virage_benchmark(&runner_dir, &merlin_exe, &game_exe, cli_benchmark_ref, cli_console);
     }
 
     let cache_dir = runner_dir.join("cache");
@@ -451,9 +947,14 @@ fn run() -> Result<(i32, String), String> {
         cmd.stdout(Stdio::from(stdout_file));
         cmd.stderr(Stdio::from(stderr_file));
 
-        // Clear inherited MERLIN_* variables so options.ini and launcher defaults control the run.
+        // Clear inherited MERLIN_* variables so options.ini and launcher defaults control the run,
+        // preserving harness-provided mod isolation variables.
         for (k, _) in env::vars() {
-            if k.to_ascii_uppercase().starts_with("MERLIN_") {
+            let upper = k.to_ascii_uppercase();
+            if upper.starts_with("MERLIN_")
+                && upper != "MERLIN_MODS_DIR"
+                && upper != "MERLIN_NO_MODS"
+            {
                 cmd.env_remove(k);
             }
         }
@@ -462,279 +963,18 @@ fn run() -> Result<(i32, String), String> {
         cmd.env("MERLIN_RUN_ID", run_id.to_string());
         cmd.env("MERLIN_RUN_TAG", &run_tag);
         cmd.env("MERLIN_RUN_LOG", &log_name);
-        cmd.env("MERLIN_OPTIONS_INI", &options_path);
         cmd.env("MERLIN_LAUNCHER_MANAGED", "1");
-        cmd.env("MERLIN_SAFEGUARDS", if safeguards_on { "on" } else { "off" });
-        if four_k_test {
-            cmd.env("MERLIN_4K_OUTPUT_TEST", "1");
-        }
-
-        // Core containment & Strix Halo v3.1 runtime flags.
-    cmd.env("MERLIN_CACHE_DIR", &cache_dir);
-    cmd.env("MERLIN_DATA_DIR", &data_dir);
-    cmd.env("MERLIN_CONTROLS_INI", runner_dir.join("controls.ini"));
-    cmd.env("MERLIN_FSR_PATH", bin_dir.join("fsr"));
-    let xess_dir = bin_dir.join("xess");
-    if xess_dir.is_dir() {
-        cmd.env("MERLIN_XESS_PATH", xess_dir);
-    }
-    let dittosr_dir = bin_dir.join("dittosr");
-    if dittosr_dir.is_dir() {
-        cmd.env("MERLIN_DITTOSR_PATH", dittosr_dir);
-    }
-    cmd.env("MERLIN_DISPLAY_MODE", "borderless");
-    cmd.env("MERLIN_BORDERLESS_EXACT", "1");
-    cmd.env("MERLIN_PACK_COPIES", "1");
-    cmd.env("MERLIN_DESCRIPTOR_STRIPES", "1");
-    cmd.env("MERLIN_COPY_MEMO", "1");
-    cmd.env("MERLIN_TEXTURE_AT_CACHE", "1");
-    match opt(&opts, "alias_share", "default") {
-        "on" | "1" | "true" => {
-            cmd.env("MERLIN_ALIAS_SHARE", "1");
-        }
-        "off" | "0" | "false" => {
-            cmd.env("MERLIN_ALIAS_SHARE", "0");
-        }
-        _ => {}
-    }
-    match opt(&opts, "uma_mode", "default") {
-        "on" | "1" | "true" | "auto" => {
-            cmd.env("MERLIN_UMA_MODE", "1");
-        }
-        "off" | "0" | "false" => {
-            cmd.env("MERLIN_UMA_MODE", "0");
-        }
-        _ => {}
-    }
-    match opt(&opts, "purge_dxil", "default") {
-        "on" | "1" | "true" => {
-            cmd.env("MERLIN_PURGE_DXIL", "1");
-        }
-        "off" | "0" | "false" => {
-            cmd.env("MERLIN_PURGE_DXIL", "0");
-        }
-        _ => {}
-    }
-    match opt(&opts, "large_pages", "default") {
-        "on" | "1" | "true" => {
-            cmd.env("MIMALLOC_ALLOW_LARGE_OS_PAGES", "1");
-        }
-        "off" | "0" | "false" => {}
-        _ => {
-            if caps.os_ram_mb >= 28 * 1024 {
-                cmd.env("MIMALLOC_ALLOW_LARGE_OS_PAGES", "1");
-            }
-        }
-    }
-    let tex_filter = opt(&opts, "texture_filtering", "default");
-    if matches!(tex_filter, "16x" | "16x-sharp") {
-        cmd.env("MERLIN_TEXTURE_FILTERING", tex_filter);
-    }
-    // Modern KB+M defaults (live auto-switch with gamepad + F10 Controls right-stick bindings).
-    cmd.env("MERLIN_MOUSE_CAMERA", "direct");
-    cmd.env("MERLIN_KEYBOARD_DRIVING", "1");
-    cmd.env("MERLIN_VEHICLE_AUTO_CENTER", "0");
-
-    if opt(&opts, "shader_replace", "on") == "off" {
-        let none_dir = bin_dir.join("shader-replace-none");
-        let _ = fs::create_dir_all(&none_dir);
-        cmd.env("MERLIN_SHADER_REPLACE", none_dir);
-    } else {
-        let sr_dir = bin_dir.join("shader-replace");
-        if sr_dir.is_dir() {
-            cmd.env("MERLIN_SHADER_REPLACE", sr_dir);
-        }
-    }
-
-    if profile {
-        cmd.env("MERLIN_CARD_TIMES", "1");
-    }
-
-    // Apply options.ini overrides.
-    let set_if_not_default = |cmd: &mut Command, key: &str, env_name: &str, default: &str| {
-        let v = opt(&opts, key, default);
-        if v != "default" {
-            cmd.env(env_name, v);
-        }
-    };
-    set_if_not_default(&mut cmd, "frame_rate", "MERLIN_FRAME_RATE", "default");
-    set_if_not_default(&mut cmd, "wave_lanes", "MERLIN_HOST_MAX_WAVE", "default");
-    set_if_not_default(&mut cmd, "fsr_version", "MERLIN_FSR_VERSION", hw.default_fsr_version());
-    set_if_not_default(&mut cmd, "fsr_fg_version", "MERLIN_FSR_FG_VERSION", hw.default_fsr_fg_version());
-    set_if_not_default(&mut cmd, "xess_fg", "MERLIN_XESS_FG", "off");
-    set_if_not_default(&mut cmd, "kept_mips_mb", "MERLIN_KEPT_MIPS_MB", "default");
-    set_if_not_default(&mut cmd, "ram_budget", "MERLIN_RAM_BUDGET_MB", "default");
-    set_if_not_default(&mut cmd, "drawn_cap", "MERLIN_DRAWN_CAP", "default");
-    set_if_not_default(&mut cmd, "compile_threads", "MERLIN_PRELOAD_THREADS", "default");
-    set_if_not_default(&mut cmd, "heap_nonuniform", "MERLIN_HEAP_NONUNIFORM", "default");
-    set_if_not_default(&mut cmd, "amd_leave_out", "MERLIN_AMD_LEAVE_OUT", "default");
-    set_if_not_default(&mut cmd, "amd_fast_lower", "MERLIN_AMD_FAST_LOWER", "default");
-    set_if_not_default(&mut cmd, "amd_fast_fp", "MERLIN_AMD_FAST_FP", "default");
-    set_if_not_default(&mut cmd, "panel_corner", "MERLIN_PANEL_CORNER", "default");
-    set_if_not_default(&mut cmd, "panel_opacity", "MERLIN_PANEL_OPACITY", "default");
-    set_if_not_default(&mut cmd, "audio_gain", "MERLIN_DSP_GAIN", "default");
-    set_if_not_default(&mut cmd, "shader_save", "MERLIN_SHADER_SAVE", "default");
-    set_if_not_default(&mut cmd, "shader_save_only", "MERLIN_SHADER_SAVE_ONLY", "default");
-    // Recording threads (`MERLIN_SUBRENDER_WORKERS`): default (8, the title's async
-    // compute switched off for the track slots), or 5 to keep the title's own 5
-    // threads with its async compute queue on (experimental), or 6..8.
-    set_if_not_default(&mut cmd, "recording_threads", "MERLIN_SUBRENDER_WORKERS", "default");
-    match opt(&opts, "ace_compute", "default") {
-        "off" | "0" => {
-            cmd.env("MERLIN_OPT_ACE_COMPUTE", "0");
-        }
-        "on" | "1" => {
-            cmd.env("MERLIN_OPT_ACE_COMPUTE", "1");
-        }
-        _ => {}
-    }
-    match opt(&opts, "fence_wait", "default") {
-        "off" | "0" => {
-            cmd.env("MERLIN_OPT_FENCE_WAIT", "0");
-        }
-        "on" | "1" => {
-            cmd.env("MERLIN_OPT_FENCE_WAIT", "1");
-        }
-        _ => {}
-    }
-    match opt(&opts, "gpu_pacer", "default") {
-        "off" | "0" => {
-            cmd.env("MERLIN_OPT_GPU_PACER", "0");
-        }
-        "on" | "1" => {
-            cmd.env("MERLIN_OPT_GPU_PACER", "1");
-        }
-        _ => {}
-    }
-    let late_most = opt(&opts, "late_most", "default");
-    if late_most != "default" && late_most.parse::<usize>().is_ok_and(|n| n >= 64) {
-        cmd.env("MERLIN_LATE_MOST", late_most);
-    }
-    match opt(&opts, "pace_present", "default") {
-        "off" | "0" => {
-            cmd.env("MERLIN_OPT_PACE_PRESENT", "0");
-        }
-        "on" | "1" => {
-            cmd.env("MERLIN_OPT_PACE_PRESENT", "1");
-        }
-        _ => {}
-    }
-    match opt(&opts, "tlas_fast_build", "off") {
-        "off" | "0" => {
-            cmd.env("MERLIN_OPT_TLAS_FAST_BUILD", "0");
-        }
-        "on" | "1" => {
-            cmd.env("MERLIN_OPT_TLAS_FAST_BUILD", "1");
-        }
-        _ => {}
-    }
-
-    match opt(&opts, "controls", "default") {
-        "mnk" => {
-            cmd.env("MERLIN_CONTROLS", "mnk");
-        }
-        "pad" => {
-            cmd.env("MERLIN_CONTROLS", "pad");
-        }
-        "auto" => {
-            cmd.env("MERLIN_CONTROLS", "auto");
-        }
-        _ => {}
-    }
-    match opt(&opts, "mouse_camera", "default") {
-        "stick" => {
-            cmd.env("MERLIN_MOUSE_CAMERA", "stick");
-        }
-        "direct" => {
-            cmd.env("MERLIN_MOUSE_CAMERA", "direct");
-        }
-        _ => {}
-    }
-    match opt(&opts, "keyboard_driving", "default") {
-        "off" | "0" => {
-            cmd.env("MERLIN_KEYBOARD_DRIVING", "0");
-        }
-        "on" | "1" => {
-            cmd.env("MERLIN_KEYBOARD_DRIVING", "1");
-        }
-        _ => {}
-    }
-    match opt(&opts, "vehicle_auto_center", "default") {
-        "on" | "1" => {
-            cmd.env("MERLIN_VEHICLE_AUTO_CENTER", "1");
-        }
-        "off" | "0" => {
-            cmd.env("MERLIN_VEHICLE_AUTO_CENTER", "0");
-        }
-        _ => {}
-    }
-    if opt(&opts, "uma_zerocopy", "off") == "on" {
-        cmd.env("MERLIN_UMA_ZEROCOPY", "1");
-    }
-    if opt(&opts, "gpu_debug", "off") == "on" {
-        cmd.env("MERLIN_D3D12_DRED", "1");
-    }
-    let pipeline_wait = opt(&opts, "pipeline_wait", "4");
-    if pipeline_wait != "full" {
-        cmd.env("MERLIN_PIPELINE_WAIT_MS", pipeline_wait);
-    }
-    let cpu_cores = opt(&opts, "cpu_cores", "fast");
-    if cpu_cores != "fast" {
-        cmd.env("MERLIN_CORES", cpu_cores);
-    }
-    let leave_out = opt(&opts, "leave_out", "none");
-    if leave_out != "none" {
-        cmd.env("MERLIN_LEAVE_OUT", leave_out);
-    }
-    if opt(&opts, "fg_hudless", "on") == "off" {
-        cmd.env("MERLIN_FG_HUDLESS", "0");
-    }
-    if opt(&opts, "mesh_counts", "default") == "exact" {
-        cmd.env("MERLIN_MESH_COUNTS", "exact");
-    }
-    match opt(&opts, "no_live_quads", "default") {
-        "off" => {
-            cmd.env("MERLIN_NO_LIVE_QUADS", "0");
-        }
-        "default" => {}
-        other => {
-            cmd.env("MERLIN_NO_LIVE_QUADS", other);
-        }
-    }
-    if opt(&opts, "defer_discards", "off") == "on" {
-        cmd.env("MERLIN_DEFER_DISCARDS", "1");
-    }
-    if opt(&opts, "pipeline_hold", "all") == "drawn" {
-        cmd.env("MERLIN_PIPELINE_HOLD", "drawn");
-    }
-    if opt(&opts, "fg_proxy", "off") == "on" {
-        cmd.env("MERLIN_FSR_FG_PROXY", "1");
-    }
-    if opt(&opts, "game_taa", "auto") == "keep" {
-        cmd.env("MERLIN_KEEP_GAME_TAA", "1");
-    }
-    if opt(&opts, "bindings_only", "off") == "on" {
-        cmd.env("MERLIN_BINDINGS_ONLY", "1");
-    }
-    let prompts = opt(&opts, "prompts", "auto");
-    if prompts != "auto" {
-        cmd.env("MERLIN_PROMPTS", prompts);
-    }
-    match opt(&opts, "heap_first_lane", "default") {
-        "on" => {
-            cmd.env("MERLIN_HEAP_FIRST_LANE", "1");
-        }
-        "off" => {
-            cmd.env("MERLIN_HEAP_FIRST_LANE", "0");
-        }
-        _ => {}
-    }
-    if opt(&opts, "audio_reverb", "on") == "off" {
-        cmd.env("MERLIN_DSP_CONVOLVE", "0");
-    }
-    if opt(&opts, "byte_views", "default") == "off" {
-        cmd.env("MERLIN_BYTE_VIEWS", "0");
-    }
+        apply_options_env(
+            &mut cmd,
+            &opts,
+            &hw,
+            &caps,
+            &runner_dir,
+            &bin_dir,
+            safeguards_on,
+            four_k_test,
+            profile,
+        );
 
     // Build merlin.exe command-line arguments.
     cmd.arg("run").arg(&game_exe).arg("--execute");
@@ -776,16 +1016,7 @@ fn run() -> Result<(i32, String), String> {
     }
 
     if code == EXIT_BENCHMARK {
-        let bench_exe = root.join("benchmark.exe");
-        if !bench_exe.is_file() {
-            return Err(format!("benchmark.exe not found:\n{}", bench_exe.display()));
-        }
-        Command::new(&bench_exe)
-            .arg("--single")
-            .arg("--from-launcher")
-            .spawn()
-            .map_err(|e| format!("Failed to start {}:\n{e}", bench_exe.display()))?;
-        return Ok((0, log_name));
+        return run_virage_benchmark(&runner_dir, &merlin_exe, &game_exe, false, Some(series_s));
     }
 
     return Ok((code, log_name));

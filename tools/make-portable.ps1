@@ -36,7 +36,6 @@ try {
         New-Item -ItemType Directory -Path $toolsOut -Force | Out-Null
         foreach ($pair in @(
             @("launcher\main.rs", "launch.exe"),
-            @("benchmark\main.rs", "benchmark.exe"),
             @("gamesetup\main.rs", "GameSetup.exe"),
             @("uninstaller\main.rs", "uninstall.exe")
         )) {
@@ -52,18 +51,20 @@ try {
 
     $toolsOut = Join-Path $RepoDir "target\tools"
     $installedFallback = Join-Path $WorkspaceRoot "installed"
-    foreach ($exe in @("launch.exe", "benchmark.exe", "GameSetup.exe", "uninstall.exe")) {
+    foreach ($exe in @("launch.exe", "GameSetup.exe", "uninstall.exe")) {
         $src = Join-Path $toolsOut $exe
         if (-not (Test-Path $src)) { $src = Join-Path $installedFallback $exe }
         if (Test-Path $src) { Copy-Item $src (Join-Path $OutDir $exe) -Force }
     }
-    foreach ($doc in @("README.md", "CHANGELOG.md", "LICENSE")) {
+    foreach ($doc in @("README.md", "CHANGELOG.md", "CREDITS.md", "LICENSE")) {
         Copy-Item (Join-Path $RepoDir $doc) (Join-Path $OutDir $doc) -Force
     }
 
     # Optional external runtime DLLs (D3D12 Agility SDK, FSR, XeSS, SDL3, VC runtime)
     if ($RuntimeBinDir -and (Test-Path $RuntimeBinDir)) {
         Copy-Item (Join-Path $RuntimeBinDir "*") $bin -Recurse -Force
+        $legacyPm = Join-Path $bin "presentmon"
+        if (Test-Path $legacyPm) { Remove-Item $legacyPm -Recurse -Force }
     }
     Copy-Item (Join-Path $RepoDir "target\release\merlin.exe") (Join-Path $bin "merlin.exe") -Force
     $srDst = Join-Path $bin "shader-replace"
@@ -79,12 +80,6 @@ try {
     Copy-Item (Join-Path $RepoDir "presets") $presetsDst -Recurse -Force
     $golden = Join-Path $presetsDst "golden"
     if (Test-Path $golden) { Remove-Item $golden -Recurse -Force }
-
-    $benchDst = Join-Path $runner "bench"
-    New-Item -ItemType Directory -Path $benchDst -Force | Out-Null
-    Copy-Item (Join-Path $RepoDir "presets\bench-fresh-boot.script") (Join-Path $benchDst "fresh-boot.script") -Force
-    Copy-Item (Join-Path $RepoDir "presets\bench-golden-save.script") (Join-Path $benchDst "golden-save.script") -Force
-    Copy-Item (Join-Path $RepoDir "presets\bench-suite-example.ini") (Join-Path $benchDst "suite-example.ini") -Force
 
     $today = (Get-Date).ToString("yyyy-MM-dd")
     @(

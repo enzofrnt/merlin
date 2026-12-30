@@ -41,6 +41,60 @@ pub(crate) fn counts() -> (u64, u64) {
     (HITS.load(Ordering::Relaxed), MISSES.load(Ordering::Relaxed))
 }
 
+/// 64-char hex BLAKE3 digest representing the active translator build and
+/// shader-affecting GPU/environment switches.
+pub fn build_hex() -> String {
+    let bytes = build();
+    let mut s = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut s, "{b:02x}");
+    }
+    s
+}
+
+/// Returns `true` if `container` already has a cached translation entry on disk
+/// for the active build digest without running the translator.
+pub fn has_cached(container: &[u8]) -> bool {
+    let Some(cache) = CACHE.get() else {
+        return false;
+    };
+    let rooted = rooted(container);
+    let id = if rooted { "shader-rooted.dxil" } else { "shader.dxil" };
+    let build = build();
+    let wave32 = merlin_shader::emit::host_uses_wave32();
+    let diagnostics = merlin_shader::emit::differs_by_diagnostics(container);
+    let rules = merlin_shader::emit::rules_for(container);
+    let input = [&build[..], &[u8::from(wave32)], &[u8::from(diagnostics)], &rules[..], container].concat();
+    let probe = Translate {
+        id,
+        translate: |_: &[u8]| Err(String::new()),
+        ran: AtomicBool::new(false),
+    };
+    let key = merlin_pipeline::CacheKey::new(&probe, &input);
+    cache.path_for(&key).is_file()
+}
+
+/// Returns `true` if `dir` contains at least one cached shader entry file.
+pub fn cache_has_entries(dir: &std::path::Path) -> bool {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if p.is_file() {
+            return true;
+        }
+        if p.is_dir()
+            && let Ok(sub) = std::fs::read_dir(&p)
+            && sub.flatten().any(|e| e.path().is_file())
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Compatibility hook for DRED-based pixel shader kill learning (`MERLIN_NO_LIVE_QUADS` is already on by default on Windows AMD).
 pub(crate) fn learn_from_removal(_stopped: &[u64]) {}
 

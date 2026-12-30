@@ -900,22 +900,6 @@ mod sampler {
                 }
             }
 
-            // Optional Intel PresentMon ETW telemetry (polled off-Present when PresentMonService runs).
-            if let Some(pm) = crate::presentmon::live_stats() {
-                let pct = if pm.frame_ms > 0.0 {
-                    (pm.gpu_busy_ms * 100.0 / pm.frame_ms).clamp(0.0, 100.0)
-                } else {
-                    0.0
-                };
-                let pm_tone = if pct >= 90.0 { Tone::Fixed } else { Tone::Value };
-                rows.push(line("PM GPU", format!("{:.1} ms ({pct:.0}%)", pm.gpu_busy_ms), pm_tone));
-                rows.push(line("PM CPU", format!("{:.1} ms  w {:.1}", pm.cpu_busy_ms, pm.cpu_wait_ms), Tone::Value));
-                rows.push(line("PM Disp", format!("{:.1} ms  {}", pm.display_latency_ms, pm.present_mode_short), Tone::Value));
-            }
-            if let (true, frames) = crate::presentmon::csv_status() {
-                rows.push(line("PM CSV", format!("REC ({frames} f)"), Tone::Rgb(GENERATED)));
-            }
-
             // GPU, RAM, VRAM / UMA L1 & memory pool breakdown.
             if !copied.is_nan() {
                 let busy_s = if busy.is_nan() { "-".to_owned() } else { format!("{busy:.0}%") };

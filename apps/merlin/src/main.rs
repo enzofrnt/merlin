@@ -17,6 +17,7 @@ mod hooks;
 mod inspect;
 mod job_contexts;
 mod material_pool;
+mod metrics;
 mod mips;
 mod mods;
 #[cfg(windows)]
@@ -25,6 +26,8 @@ mod phase_room;
 mod phone_exposure;
 mod pieces;
 mod poolfix;
+mod port_cli;
+mod port_manifest;
 mod queue_put;
 mod run;
 mod shader;
@@ -56,8 +59,14 @@ struct Cli {
     /// Display language (e.g. en, de, fr, pl, tr, zh-CN, zh-TW, auto).
     #[arg(long, global = true, value_name = "TAG")]
     lang: Option<String>,
+    /// Print port identity, effective settings, and shader/pipeline preparation state as JSON on stdout, then exit.
+    #[arg(long, global = true)]
+    port_info: bool,
+    /// Prepare shaders and pipelines headlessly into the active cache, streaming JSON progress on stdout, then exit.
+    #[arg(long, global = true)]
+    port_prepare: bool,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -191,7 +200,35 @@ fn main() -> Result<()> {
     merlin_tracy::wait_for_profiler();
     let cli = Cli::parse();
     merlin_core::i18n::initialize(cli.lang.as_deref());
-    match cli.command {
+    if cli.port_info && cli.port_prepare {
+        eprintln!("merlin: cannot combine --port-info and --port-prepare");
+        std::process::exit(2);
+    }
+    if cli.port_info {
+        let (exe, console, stream_budget, card_budget) = match &cli.command {
+            Some(Command::Run {
+                exe,
+                console,
+                stream_budget,
+                card_budget,
+                ..
+            }) => (Some(exe.as_path()), *console, *stream_budget, *card_budget),
+            _ => (None, Console::SeriesX, None, None),
+        };
+        std::process::exit(port_cli::run_port_info(exe, console, stream_budget, card_budget));
+    }
+    if cli.port_prepare {
+        let exe = match &cli.command {
+            Some(Command::Run { exe, .. }) => Some(exe.as_path()),
+            _ => None,
+        };
+        std::process::exit(port_cli::run_port_prepare(exe));
+    }
+    let Some(command) = cli.command else {
+        eprintln!("merlin: missing subcommand (run --help for usage)");
+        std::process::exit(2);
+    };
+    match command {
         Command::Inspect {
             file,
             imports,

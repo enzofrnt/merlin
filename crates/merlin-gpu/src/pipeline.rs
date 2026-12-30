@@ -836,7 +836,11 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
             return Some(skip);
         }
     }
-    make::ready(&p.host)
+    let made = make::ready(&p.host);
+    if made.is_none() {
+        DROPPED_DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    made
 }
 
 /// The quad mask variant of a title pipeline's host pipeline: its pixel
@@ -849,7 +853,29 @@ pub(crate) fn quad_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
         return None;
     }
     let p = pipeline(this);
-    make::ready(p.quad.get_or_init(|| make::shared(make::Pending::quad_of(&p.host))))
+    let made = make::ready(p.quad.get_or_init(|| make::shared(make::Pending::quad_of(&p.host))));
+    if made.is_none() {
+        DROPPED_DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    made
+}
+
+/// Monotonic count of draws/dispatches dropped because a pipeline was not ready.
+static DROPPED_DRAWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Monotonic count of host pipelines freshly compiled (not loaded from disk).
+pub fn compiled_count() -> u64 {
+    blobs::compiled_count()
+}
+
+/// Current count of host pipelines queued and not yet finished.
+pub fn pending_count() -> u64 {
+    make::waiting()
+}
+
+/// Monotonic count of draws/dispatches dropped waiting for a pipeline.
+pub fn dropped_draws_count() -> u64 {
+    DROPPED_DRAWS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Host pipelines queued and not made yet.
@@ -1234,6 +1260,12 @@ mod blobs;
 mod created;
 pub(crate) mod host;
 mod make;
+mod prepare;
+
+pub use blobs::{
+    PrepSummary, blobs_has_entries, prep_summary_path, read_prep_summary, write_prep_summary,
+};
+pub use prepare::{DiscoveredShader, prepare_offline};
 
 /// Has the blobs' writer append to the lists of the title's creations
 /// (`blobs::save_soon`); called by the host's sweep.

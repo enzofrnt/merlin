@@ -386,6 +386,8 @@ fn perform_uninstall(
         remove_merlin_subdir_guarded(root, &runner_dir.join("bin"), dry_run, &mut log);
         remove_merlin_subdir_guarded(root, &runner_dir.join("logs"), dry_run, &mut log);
         remove_merlin_subdir_guarded(root, &runner_dir.join("bench"), dry_run, &mut log);
+        remove_merlin_subdir_guarded(root, &runner_dir.join("virage"), dry_run, &mut log);
+        remove_merlin_subdir_guarded(root, &runner_dir.join("benchmarks"), dry_run, &mut log);
 
         for rf in [
             "options.ini",
@@ -667,7 +669,7 @@ unsafe extern "system" fn wnd_proc(hwnd: Hwnd, msg: u32, w_param: Wparam, l_para
 
                 make_child(
                     hwnd, hinst, "EDIT",
-                    "Ready to uninstall MERLIN.\r\n• Removes launch.exe, benchmark.exe, GameSetup.exe, runner\\bin\\, runner\\bench\\, MERLIN presets, and shortcuts.\r\n• Strictly preserves game\\ and any non-MERLIN files in this folder.",
+                    "Ready to uninstall MERLIN.\r\n• Removes launch.exe, GameSetup.exe, runner\\bin\\, runner\\virage\\, runner\\benchmarks\\, MERLIN presets, and shortcuts.\r\n• Strictly preserves game\\ and any non-MERLIN files in this folder.",
                     WS_BORDER | ES_MULTILINE | ES_READONLY | WS_VSCROLL, WS_EX_CLIENTEDGE,
                     18, 180, 586, 150, ID_EDIT_LOG, ui.font_regular,
                 );

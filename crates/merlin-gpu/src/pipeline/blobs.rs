@@ -704,11 +704,142 @@ pub(crate) fn passed_over() -> bool {
 
 /// Whether the entry named `name` is queued for the writer or on disk at
 /// its full header's length (a damaged one is found when it is read).
-fn on_disk(name: &str) -> bool {
+pub(crate) fn on_disk(name: &str) -> bool {
     if QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|q| q.contains_key(name)) {
         return true;
     }
     entries().is_some_and(|dir| std::fs::metadata(path_of(&dir, name)).is_ok_and(|m| m.len() > HEADER as u64))
+}
+
+/// Total pipelines freshly compiled since startup (not loaded from disk).
+pub fn compiled_count() -> u64 {
+    MADE.load(Relaxed)
+}
+
+/// Returns `true` if `pipeline_dir/blobs` contains at least one cached blob file.
+pub fn blobs_has_entries(pipeline_dir: &Path) -> bool {
+    let blobs_dir = pipeline_dir.join("blobs");
+    let Ok(rd) = std::fs::read_dir(&blobs_dir) else {
+        return false;
+    };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if p.is_dir()
+            && let Ok(sub) = std::fs::read_dir(&p)
+            && sub.flatten().any(|e| e.path().is_file())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Persisted summary of the last offline preparation pass (`prep-summary.txt`),
+/// stamped with port version, translator build digest, GPU PCI ID, and driver
+/// version so `--port-info` can report exact state in milliseconds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrepSummary {
+    pub port_version: String,
+    pub shader_build_hex: String,
+    pub adapter_pci: String,
+    pub driver_version: String,
+    pub has_recorded_psos: bool,
+    pub shaders_total: u64,
+    pub shaders_ready: u64,
+    pub shaders_unsupported: u64,
+    pub pipelines_total: u64,
+    pub pipelines_ready: u64,
+    pub pipelines_failed: u64,
+    pub pipelines_unsupported: u64,
+}
+
+impl PrepSummary {
+    /// Whether this summary matches the current port, translator, GPU, and driver.
+    pub fn matches_stamp(
+        &self,
+        port_version: &str,
+        shader_build_hex: &str,
+        adapter_pci: &str,
+        driver_version: &str,
+    ) -> bool {
+        self.port_version == port_version
+            && self.shader_build_hex == shader_build_hex
+            && self.adapter_pci == adapter_pci
+            && self.driver_version == driver_version
+    }
+
+    /// Computes the standardized preparation state string.
+    pub fn state(&self) -> &'static str {
+        if self.has_recorded_psos
+            && self.pipelines_failed == 0
+            && self.pipelines_ready >= self.pipelines_total
+            && self.shaders_ready >= self.shaders_total
+            && (self.shaders_total > 0 || self.pipelines_total > 0)
+        {
+            "ready"
+        } else if self.shaders_ready == 0 && self.pipelines_ready == 0 && self.pipelines_failed == 0 {
+            "empty"
+        } else {
+            "partial"
+        }
+    }
+}
+
+pub fn prep_summary_path(pipeline_dir: &Path) -> PathBuf {
+    pipeline_dir.join("prep-summary.txt")
+}
+
+pub fn read_prep_summary(pipeline_dir: &Path) -> Option<PrepSummary> {
+    let text = std::fs::read_to_string(prep_summary_path(pipeline_dir)).ok()?;
+    let mut s = PrepSummary::default();
+    let mut seen_key = false;
+    for line in text.lines() {
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let k = k.trim();
+        let v = v.trim();
+        seen_key = true;
+        match k {
+            "port_version" => s.port_version = v.to_owned(),
+            "shader_build_hex" => s.shader_build_hex = v.to_owned(),
+            "adapter_pci" => s.adapter_pci = v.to_owned(),
+            "driver_version" => s.driver_version = v.to_owned(),
+            "has_recorded_psos" => s.has_recorded_psos = matches!(v, "1" | "true"),
+            "shaders_total" => s.shaders_total = v.parse().unwrap_or(0),
+            "shaders_ready" => s.shaders_ready = v.parse().unwrap_or(0),
+            "shaders_unsupported" => s.shaders_unsupported = v.parse().unwrap_or(0),
+            "pipelines_total" => s.pipelines_total = v.parse().unwrap_or(0),
+            "pipelines_ready" => s.pipelines_ready = v.parse().unwrap_or(0),
+            "pipelines_failed" => s.pipelines_failed = v.parse().unwrap_or(0),
+            "pipelines_unsupported" => s.pipelines_unsupported = v.parse().unwrap_or(0),
+            _ => {}
+        }
+    }
+    seen_key.then_some(s)
+}
+
+pub fn write_prep_summary(pipeline_dir: &Path, s: &PrepSummary) -> std::io::Result<()> {
+    std::fs::create_dir_all(pipeline_dir)?;
+    let path = prep_summary_path(pipeline_dir);
+    let tmp = pipeline_dir.join(format!(".prep-summary-{}.tmp", std::process::id()));
+    let body = format!(
+        "port_version={}\nshader_build_hex={}\nadapter_pci={}\ndriver_version={}\nhas_recorded_psos={}\nshaders_total={}\nshaders_ready={}\nshaders_unsupported={}\npipelines_total={}\npipelines_ready={}\npipelines_failed={}\npipelines_unsupported={}\n",
+        s.port_version,
+        s.shader_build_hex,
+        s.adapter_pci,
+        s.driver_version,
+        u8::from(s.has_recorded_psos),
+        s.shaders_total,
+        s.shaders_ready,
+        s.shaders_unsupported,
+        s.pipelines_total,
+        s.pipelines_ready,
+        s.pipelines_failed,
+        s.pipelines_unsupported,
+    );
+    std::fs::write(&tmp, body)?;
+    std::fs::rename(&tmp, &path)
 }
 
 /// What [`read`] found for a pipeline.
@@ -1254,5 +1385,36 @@ mod seh_tests {
         let p2 = IgcPermit::acquire_with(3, false, || true);
         assert!(p2.0);
         drop(p2);
+    }
+
+    #[test]
+    fn prep_summary_round_trips_and_validates_stamp() {
+        let dir = std::env::temp_dir().join(format!("merlin-prep-summary-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = PrepSummary {
+            port_version: "0.0.3".into(),
+            shader_build_hex: "ab".repeat(32),
+            adapter_pci: "1002:1586".into(),
+            driver_version: "32.0.32029.2010".into(),
+            has_recorded_psos: true,
+            shaders_total: 100,
+            shaders_ready: 100,
+            shaders_unsupported: 2,
+            pipelines_total: 500,
+            pipelines_ready: 500,
+            pipelines_failed: 0,
+            pipelines_unsupported: 3,
+        };
+        write_prep_summary(&dir, &s).unwrap();
+        let read = read_prep_summary(&dir).unwrap();
+        assert_eq!(read, s);
+        assert_eq!(read.state(), "ready");
+        assert!(read.matches_stamp("0.0.3", &"ab".repeat(32), "1002:1586", "32.0.32029.2010"));
+        assert!(!read.matches_stamp("0.0.4", &"ab".repeat(32), "1002:1586", "32.0.32029.2010"));
+        assert!(!read.matches_stamp("0.0.3", &"ab".repeat(32), "1002:1586", "32.0.32030.0"));
+        let mut partial = read.clone();
+        partial.has_recorded_psos = false;
+        assert_eq!(partial.state(), "partial");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

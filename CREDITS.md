@@ -21,7 +21,8 @@ MERLIN is licensed under the **GNU General Public License v3.0 or later (`GPL-3.
 
 ## Optional & Bundled Runtime Components
 - **DittoSR 0.7.1** (https://github.com/Vancete/DittoSR): Lightweight temporal FidelityFX-compatible upscaler provider loaded optionally from `runner\bin\dittosr\`.
-- **AMD FidelityFX SDK**, **Intel XeSS SDK**, **Intel PresentMon**, **Microsoft DirectX 12 Agility SDK**, and **SDL3** (`zlib`).
+- **VIrage** (https://github.com/VIrage-bench/VIrage, `GPL-3.0-or-later`): Reproducible benchmark harness and optional headless DLL launcher integration (`runner\virage\`, `port.json` manifest, `metrics/merlin.jsonl` collector, `--port-info` / `--port-prepare`).
+- **AMD FidelityFX SDK**, **Intel XeSS SDK**, **Microsoft DirectX 12 Agility SDK**, and **SDL3** (`zlib`).
 
 ## MERLIN
 - MERLIN Strix Halo Direct-UMA engine, RDNA 3.5 shader overrides, pacing, launcher, and native installer: **[neon-agi/merlin](https://github.com/neon-agi/merlin)**.

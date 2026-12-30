@@ -158,7 +158,6 @@ impl WorkerState {
             },
             vram_l1_gb,
             run_id: crate::run_info::id(),
-            pm_recording: crate::presentmon::csv_status().0,
             counted: lows.is_some(),
         }
     }

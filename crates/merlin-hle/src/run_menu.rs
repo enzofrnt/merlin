@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use merlin_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
 use merlin_gpu::overlay::perf::Size as HudSize;
-use merlin_gpu::{presentmon, run_info};
+use merlin_gpu::run_info;
 
 use crate::settings::{BACK, CONFIRM, DOWN, LEFT, RIGHT, Swallow, UP};
 
@@ -30,18 +30,17 @@ const LABEL_AT: u16 = 2;
 const VALUE_AT: u16 = 30;
 const WHEN_AT: u16 = 52;
 
-const ITEM_COUNT: usize = 11;
+const ITEM_COUNT: usize = 10;
 const ROW_HUD_MODE: usize = 0;
 const ROW_HUD_CORNER: usize = 1;
 const ROW_MARKER: usize = 2;
-const ROW_PM_CSV: usize = 3;
-const ROW_PROFILE: usize = 4;
-const ROW_QUEUE: usize = 5;
-const ROW_ACE: usize = 6;
-const ROW_FENCE_WAIT: usize = 7;
-const ROW_GPU_DEBUG: usize = 8;
-const ROW_RESTART: usize = 9;
-const ROW_BENCHMARK: usize = 10;
+const ROW_PROFILE: usize = 3;
+const ROW_QUEUE: usize = 4;
+const ROW_ACE: usize = 5;
+const ROW_FENCE_WAIT: usize = 6;
+const ROW_GPU_DEBUG: usize = 7;
+const ROW_RESTART: usize = 8;
+const ROW_BENCHMARK: usize = 9;
 
 const HUD_CORNERS: &[(&str, &str)] = &[
     ("top-left", "top-left"),
@@ -367,7 +366,6 @@ fn drop_marker(m: &mut RunMenu) {
 fn request_restart() {
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
-    presentmon::shutdown();
     if run_info::launcher_managed() {
         println!("run_menu       requesting launcher restart");
         let _ = std::io::stdout().flush();
@@ -390,7 +388,6 @@ fn request_restart() {
 fn request_benchmark() {
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
-    presentmon::shutdown();
     if run_info::launcher_managed() {
         println!("run_menu       requesting launcher benchmark");
         let _ = std::io::stdout().flush();
@@ -400,14 +397,14 @@ fn request_benchmark() {
     if let Ok(exe) = std::env::current_exe()
         && let Some(root) = exe.parent().and_then(|p| p.parent()).and_then(|p| p.parent())
     {
-        let bench_exe = root.join("benchmark.exe");
-        if bench_exe.is_file()
-            && std::process::Command::new(&bench_exe)
-                .arg("--single")
+        let launch_exe = root.join("launch.exe");
+        if launch_exe.is_file()
+            && std::process::Command::new(&launch_exe)
+                .arg("--benchmark")
                 .spawn()
                 .is_ok()
         {
-            println!("run_menu       started {}", bench_exe.display());
+            println!("run_menu       started {}", launch_exe.display());
             let _ = std::io::stdout().flush();
             crate::modules::gameinput::shutdown();
             std::process::exit(0);
@@ -494,29 +491,10 @@ fn render(m: &RunMenu) -> Panel {
     } else {
         "[Enter]"
     };
-    let bench_label = match run_info::id() {
-        Some(id) => format!("Run Benchmark (Fresh -> #{})", id + 1),
-        None => "Run Benchmark (Fresh)".to_owned(),
-    };
+    let bench_label = "Run Benchmark (VIrage)".to_owned();
     let bench_val = if m.bench_armed { "[Enter again!]" } else { "[Enter]" };
 
-    let mut active = run_info::active_summary();
-    if presentmon::sdk_available() {
-        active.push_str(" | PM:SDK");
-    }
-    let (pm_rec, pm_frames) = presentmon::csv_status();
-    let pm_val = if pm_rec {
-        format!("REC ({pm_frames} f) [Enter]")
-    } else if presentmon::sdk_available() {
-        "SDK ready [Enter]".to_owned()
-    } else {
-        "no PM service".to_owned()
-    };
-    let pm_tone = if pm_rec || presentmon::sdk_available() {
-        Tone::Now
-    } else {
-        Tone::Dim
-    };
+    let active = run_info::active_summary();
 
     let rows = vec![
         Row {
@@ -534,13 +512,6 @@ fn render(m: &RunMenu) -> Panel {
             format!("Mark #{next_mark}  [Enter]"),
             "now",
             Tone::Now,
-        ),
-        item_row(
-            m.cursor == ROW_PM_CSV,
-            "PresentMon CSV",
-            pm_val,
-            "now",
-            pm_tone,
         ),
         rule(),
         item_row(
@@ -660,14 +631,6 @@ fn handle_action(m: &mut RunMenu, act: u32, now: Instant) -> bool {
         ROW_MARKER => {
             if act & (CONFIRM | RIGHT) != 0 {
                 drop_marker(m);
-            }
-        }
-        ROW_PM_CSV => {
-            if act & (CONFIRM | RIGHT) != 0 {
-                match presentmon::toggle_csv() {
-                    Ok(msg) => m.note = Some(msg),
-                    Err(e) => m.note = Some(format!("PM CSV: {e}")),
-                }
             }
         }
         ROW_PROFILE => {
