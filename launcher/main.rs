@@ -121,7 +121,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -369,6 +369,24 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Folders that hold a VIrage series: one `pass_NN_*` folder per pass for a track, or
+/// `series_dir` itself for a single route. VIrage writes a `report.html` in each of them.
+fn virage_result_dirs(series_dir: &Path) -> Vec<PathBuf> {
+    let mut passes: Vec<PathBuf> = fs::read_dir(series_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("pass_"))
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    if passes.is_empty() {
+        passes.push(series_dir.to_path_buf());
+    }
+    passes.sort();
+    passes
 }
 
 fn extract_json_str(text: &str, key: &str) -> Option<String> {
@@ -822,6 +840,8 @@ fn run_virage_benchmark(
         other => failures.push(format!("Unexpected game exit code {other}.")),
     }
 
+    let result_dirs = virage_result_dirs(&series_dir);
+
     // Verify run documents and track_sha256 before presenting report.html.
     if failures.is_empty() {
         let verify_ok = Command::new(&app_exe)
@@ -838,9 +858,8 @@ fn run_virage_benchmark(
             .output()
             && out.status.success()
             && let Some(expected_sha) = extract_json_str(&String::from_utf8_lossy(&out.stdout), "track_sha256")
-            && let Ok(rd) = fs::read_dir(&series_dir)
         {
-            for ent in rd.flatten() {
+            for ent in result_dirs.iter().filter_map(|d| fs::read_dir(d).ok()).flatten().flatten() {
                 let p = ent.path();
                 let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
                 if name.starts_with("run_")
@@ -848,21 +867,34 @@ fn run_virage_benchmark(
                     && let Ok(doc) = fs::read_to_string(&p)
                     && !doc.contains(&expected_sha)
                 {
-                    failures.push(format!("track_sha256 mismatch in {name} (expected {expected_sha})."));
+                    let shown = p.strip_prefix(&series_dir).unwrap_or(&p).display();
+                    failures.push(format!("track_sha256 mismatch in {shown} (expected {expected_sha})."));
                 }
             }
         }
     }
 
-    let report = series_dir.join("report.html");
-    if failures.is_empty() && report.is_file() {
-        open_file_shell(&report);
+    // One report opens directly. A track has one per pass, so open the folder that lists them.
+    let missing_reports: Vec<String> = result_dirs
+        .iter()
+        .filter(|d| !d.join("report.html").is_file())
+        .map(|d| d.display().to_string())
+        .collect();
+    let to_open = match result_dirs.as_slice() {
+        [only] => only.join("report.html"),
+        _ => series_dir.clone(),
+    };
+    if failures.is_empty() && missing_reports.is_empty() {
+        open_file_shell(&to_open);
         Ok((0, String::new()))
     } else if failures.is_empty() {
-        Err(format!("VIrage finished with exit 0, but report.html was not found in {}", series_dir.display()))
+        Err(format!(
+            "VIrage finished with exit 0, but report.html was not found in:\n{}",
+            missing_reports.join("\n")
+        ))
     } else {
-        if code == 21 && report.is_file() {
-            open_file_shell(&report);
+        if code == 21 && missing_reports.len() < result_dirs.len() {
+            open_file_shell(&to_open);
         }
         Err(format!(
             "VIrage benchmark failed (Powered by VIrage — GPL-3.0-or-later):\n\n{}\n\nRun folder: {}",
@@ -1343,6 +1375,20 @@ fn main() {
 #[cfg(test)]
 mod bench_isolation_tests {
     use super::*;
+
+    #[test]
+    fn virage_results_are_read_per_pass_on_a_track() {
+        let root = env::temp_dir().join(format!("merlin-virage-results-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("metrics")).unwrap();
+        assert_eq!(virage_result_dirs(&root), [root.clone()], "a single route writes to the series folder");
+
+        for name in ["pass_02_b", "pass_01_a"] {
+            fs::create_dir_all(root.join(name)).unwrap();
+        }
+        assert_eq!(virage_result_dirs(&root), [root.join("pass_01_a"), root.join("pass_02_b")]);
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn isolated_portwatch_presets_stage_clean_settings_without_touching_user_file() {
